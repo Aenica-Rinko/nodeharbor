@@ -12,8 +12,9 @@ prune logs
 prune backups
 prune runtime
 prune .release
+prune _internal
 prune output
 prune .git
 include config/*.example.yaml config/*.example.json
 include runtime/README.md
-global-exclude *.pyc *.pyo *.pem *.key .env .env.*
+global-exclude *.pyc *.pyo *.pem *.key .env .env.* *.exe

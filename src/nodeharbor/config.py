@@ -26,6 +26,7 @@ DEFAULTS = {
     "subscription": {"port": 8199},
     "task": {"timeout_seconds": 1800},
     "exports": {"keep_generations": 5, "directory": "", "mihomo_port": 7890},
+    "ui": {"theme": "obsidian"},
 }
 
 
@@ -41,8 +42,10 @@ def validate_settings(paths, raw):
         if isinstance(out.get(key), dict) and isinstance(value, dict): out[key].update(value)
         else: out[key] = value
     out.pop('upload', None)
-    for section in ("fetch", "verification", "subscription", "task", "exports"):
+    for section in ("fetch", "verification", "subscription", "task", "exports", "ui"):
         if not isinstance(out.get(section), dict): raise AppError(f"配置项 {section} 必须是对象。")
+    if out['ui'].get('theme') not in ('obsidian', 'daylight'):
+        raise AppError('ui.theme 必须是 obsidian（深色）或 daylight（浅色）。')
     for key in ('sources', 'github_public_pool'): out['fetch'].pop(key, None)
     for section, key in (("fetch", "use_history"), ('fetch', 'auto_local_proxy')):
         if type(out[section].get(key)) is not bool:

@@ -49,7 +49,16 @@ def local_proxy_candidates():
     return result
 
 
+def is_loopback_url(url):
+    try:
+        host = (urlsplit(url).hostname or '').lower()
+    except ValueError:
+        return False
+    return host in {'127.0.0.1', 'localhost', '::1'}
+
+
 def primary_proxies(url, options):
+    if is_loopback_url(url): return {}
     if options.get('proxy'): return {'http': options['proxy'], 'https': options['proxy']}
     return requests.utils.get_environ_proxies(url)
 

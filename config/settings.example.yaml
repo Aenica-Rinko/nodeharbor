@@ -41,3 +41,5 @@ exports:
   keep_generations: 5
   directory: ''
   mihomo_port: 7890
+ui:
+  theme: obsidian

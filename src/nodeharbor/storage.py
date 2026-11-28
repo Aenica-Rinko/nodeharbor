@@ -85,7 +85,7 @@ def export_root(root, directory):
     base = (base if base.is_absolute() else root / base).resolve()
     if base == root / 'data/exports': return base
     protected = [root / name for name in ('config', 'logs', 'runtime', 'src', 'tests', 'scripts', '.release',
-                                         'dist', 'backups', '.git', '.github')]
+                                         'dist', 'backups', '.git', '.github', '_internal')]
     if base == root or any(base == p or base.is_relative_to(p) for p in protected) or base.is_relative_to(root / 'data'):
         raise AppError('导出目录不能覆盖配置、运行数据、源码或构建目录。')
     if base.exists() and not base.is_dir(): raise AppError('导出位置已存在同名文件，请选择文件夹。')

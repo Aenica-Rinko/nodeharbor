@@ -89,7 +89,42 @@ def audit_bundle(bundle, private_root):
     return modules
 
 
-def build():
+def deploy_to_root(bundle: Path, root: Path) -> Path:
+    """Copy the audited EXE pair and _internal runtime directly to project root for one-click launch."""
+    root_internal = root / '_internal'
+    staged_internal = root / f'.internal-stage-{uuid.uuid4().hex[:8]}'
+    backup_internal = root / f'.internal-old-{uuid.uuid4().hex[:8]}'
+    shutil.copytree(bundle / '_internal', staged_internal)
+    try:
+        if root_internal.exists():
+            os.replace(root_internal, backup_internal)
+        os.replace(staged_internal, root_internal)
+        for exe_name in ('NodeHarbor.exe', 'NodeHarbor.Console.exe'):
+            tmp_exe = root / f'.{exe_name}.{uuid.uuid4().hex[:8]}.tmp'
+            shutil.copyfile(bundle / exe_name, tmp_exe)
+            os.replace(tmp_exe, root / exe_name)
+    except BaseException:
+        if not root_internal.exists() and backup_internal.exists():
+            os.replace(backup_internal, root_internal)
+        if staged_internal.exists():
+            shutil.rmtree(staged_internal, ignore_errors=True)
+        raise
+    if backup_internal.exists():
+        shutil.rmtree(backup_internal, ignore_errors=True)
+    return root / 'NodeHarbor.exe'
+
+
+def prune_release_cache(release_root: Path, keep_output: Path) -> None:
+    """Keep .release tidy: remove old windows-* builds and temporary staging source snapshots."""
+    for entry in release_root.iterdir():
+        if entry == keep_output:
+            continue
+        if entry.is_dir() and (entry.name.startswith('windows-') and entry.name != 'windows-build-env'
+                               or entry.name.startswith('nodeharbor-')):
+            shutil.rmtree(entry, ignore_errors=True)
+
+
+def build(deploy_root: bool = True):
     if os.name != 'nt' or struct.calcsize('P') != 8:
         raise RuntimeError('Build on 64-bit Windows using 64-bit CPython')
     metadata.version('pyinstaller')
@@ -148,12 +183,17 @@ COLLECT(gui, console, a.binaries, a.datas, name='NodeHarbor', upx=False)
             if path.is_file(): package.write(path, 'NodeHarbor/' + path.relative_to(bundle).as_posix())
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     (output / 'SHA256SUMS.txt').write_text(f'{digest}  {archive.name}\n', encoding='ascii')
-    report = {'version': version, 'source': str(source), 'bundle': str(bundle), 'archive': str(archive),
-              'sha256': digest, 'source_files': count, 'decoded_modules_checked': modules}
+    root_exe = str(deploy_to_root(bundle, ROOT)) if deploy_root else ''
+    # Clean temporary PyInstaller cache, staging source copy, and older build folders.
+    shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(source, ignore_errors=True)
+    prune_release_cache(ROOT / '.release', output)
+    report = {'version': version, 'bundle': str(bundle), 'archive': str(archive),
+              'root_exe': root_exe, 'sha256': digest, 'source_files': count, 'decoded_modules_checked': modules}
     (ROOT / '.release/latest-windows.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
     print(json.dumps(report, indent=2))
     return report
 
 
 if __name__ == '__main__':
-    build()
+    build(deploy_root='--no-root-deploy' not in sys.argv[1:])
