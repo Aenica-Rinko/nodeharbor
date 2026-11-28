@@ -6,12 +6,12 @@
 
 支持 **Mihomo** · **Clash-Verge-Rev** · **v2rayN**。应用在本机运行，搜索来源、获取和检测节点时需要联网。
 
-[![Release](https://img.shields.io/badge/release-v1.3.0--beta.3-6366F1?style=flat-square)](https://github.com/Aenica-Rinko/nodeharbor/releases/tag/v1.3.0-beta.3)
-[![Platform](https://img.shields.io/badge/Windows-x64-0EA5E9?style=flat-square)](https://github.com/Aenica-Rinko/nodeharbor/releases/tag/v1.3.0-beta.3)
+[![Release](https://img.shields.io/badge/release-v1.3.0--beta.4-6366F1?style=flat-square)](https://github.com/Aenica-Rinko/nodeharbor/releases/tag/v1.3.0-beta.4)
+[![Platform](https://img.shields.io/badge/Windows-x64-0EA5E9?style=flat-square)](https://github.com/Aenica-Rinko/nodeharbor/releases/tag/v1.3.0-beta.4)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-10B981?style=flat-square)](pyproject.toml)
 [![License](https://img.shields.io/badge/License-GPL--3.0--only-64748B?style=flat-square)](LICENSE)
 
-[⬇ 下载最新 Beta 3](https://github.com/Aenica-Rinko/nodeharbor/releases/tag/v1.3.0-beta.3) · [快速上手](#四步快速上手) · [界面预览](#界面预览) · [详细使用指南](docs/user-guide.md) · [验收记录](docs/acceptance.md)
+[⬇ 下载最新 Beta 4](https://github.com/Aenica-Rinko/nodeharbor/releases/tag/v1.3.0-beta.4) · [快速上手](#四步快速上手) · [界面预览](#界面预览) · [详细使用指南](docs/user-guide.md) · [验收记录](docs/acceptance.md)
 
 </div>
 
@@ -64,7 +64,7 @@ NodeHarbor 分别记录订阅下载和节点实测结果。生成的配置通过
 ## 四步快速上手
 
 ### 1. 准备程序
-从 [Releases 页面](https://github.com/Aenica-Rinko/nodeharbor/releases/tag/v1.3.0-beta.3) 下载 `NodeHarbor-1.3.0b3-windows-x64.zip`，完整解压后直接运行 `NodeHarbor.exe`（保持同目录的 `_internal` 和 `NodeHarbor.Console.exe` 完整）。
+从 [Releases 页面](https://github.com/Aenica-Rinko/nodeharbor/releases/tag/v1.3.0-beta.4) 下载 `NodeHarbor-1.3.0b4-windows-x64.zip`，完整解压后直接运行 `NodeHarbor.exe`（保持同目录的 `_internal` 和 `NodeHarbor.Console.exe` 完整）。
 
 ### 2. 配置检测核心
 进入 **设置**，选择你常用的客户端（Mihomo / Clash-Verge-Rev / v2rayN）：
@@ -127,4 +127,4 @@ python scripts/release.py --check
 python -B scripts/windows/check_clients.py --format-only
 ```
 
-当前版本为 **v1.3.0-beta.3**（Python 包版本 `1.3.0b3`），采用 **GPL-3.0-only** 许可开源。发布打包请严格遵循 [发布流程](docs/releasing.md)，切勿直接压缩个人工作目录分发。
+当前版本为 **v1.3.0-beta.4**（Python 包版本 `1.3.0b4`），采用 **GPL-3.0-only** 许可开源。发布打包请严格遵循 [发布流程](docs/releasing.md)，切勿直接压缩个人工作目录分发。
