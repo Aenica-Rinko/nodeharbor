@@ -90,38 +90,71 @@ def audit_bundle(bundle, private_root):
 
 
 def deploy_to_root(bundle: Path, root: Path) -> Path:
-    """Copy the audited EXE pair and _internal runtime directly to project root for one-click launch."""
-    root_internal = root / '_internal'
-    staged_internal = root / f'.internal-stage-{uuid.uuid4().hex[:8]}'
-    backup_internal = root / f'.internal-old-{uuid.uuid4().hex[:8]}'
-    shutil.copytree(bundle / '_internal', staged_internal)
+    """Stage all program files and restore the previous installation if replacement fails."""
+    root = root.resolve()
+    release_dir = root / '.release'
+    if release_dir.resolve() != release_dir:
+        raise RuntimeError('The release directory must not redirect outside its expected location.')
+    deployment = release_dir / 'root-deployment'
+    release_dir.mkdir(exist_ok=True)
     try:
-        if root_internal.exists():
-            os.replace(root_internal, backup_internal)
-        os.replace(staged_internal, root_internal)
-        for exe_name in ('NodeHarbor.exe', 'NodeHarbor.Console.exe'):
-            tmp_exe = root / f'.{exe_name}.{uuid.uuid4().hex[:8]}.tmp'
-            shutil.copyfile(bundle / exe_name, tmp_exe)
-            os.replace(tmp_exe, root / exe_name)
-    except BaseException:
-        if not root_internal.exists() and backup_internal.exists():
-            os.replace(backup_internal, root_internal)
-        if staged_internal.exists():
-            shutil.rmtree(staged_internal, ignore_errors=True)
+        deployment.mkdir()
+    except FileExistsError:
+        raise RuntimeError(f'Another root deployment is active or needs recovery: {deployment}') from None
+
+    names = ('NodeHarbor.exe', 'NodeHarbor.Console.exe', '_internal')
+    staged = deployment / 'staged'
+    previous = deployment / 'previous'
+    backups_attempted = []
+    installs_attempted = []
+    try:
+        staged.mkdir()
+        previous.mkdir()
+        for name in names:
+            destination = root / name
+            if destination.is_symlink() or destination.resolve() != destination:
+                raise RuntimeError(f'Refusing to replace a redirected program path: {destination}')
+            if name == '_internal':
+                shutil.copytree(bundle / name, staged / name)
+            else:
+                shutil.copyfile(bundle / name, staged / name)
+
+        # Back up every old component before installing any new component.
+        for name in names:
+            if (root / name).exists():
+                backups_attempted.append(name)
+                os.replace(root / name, previous / name)
+        for name in reversed(names):
+            installs_attempted.append(name)
+            os.replace(staged / name, root / name)
+    except BaseException as error:
+        rollback_errors = []
+        for name in reversed(installs_attempted):
+            if (staged / name).exists():
+                continue
+            try:
+                os.replace(root / name, staged / name)
+            except OSError:
+                rollback_errors.append(name)
+        for name in reversed(backups_attempted):
+            if not (previous / name).exists():
+                continue
+            try:
+                os.replace(previous / name, root / name)
+            except OSError:
+                rollback_errors.append(name)
+        if rollback_errors:
+            raise RuntimeError(f'Root deployment could not be fully restored. Recovery files: {deployment}') from error
+        try:
+            shutil.rmtree(deployment)
+        except OSError:
+            print(f'Could not remove temporary deployment files: {deployment}', file=sys.stderr)
         raise
-    if backup_internal.exists():
-        shutil.rmtree(backup_internal, ignore_errors=True)
+    try:
+        shutil.rmtree(deployment)
+    except OSError:
+        print(f'Could not remove temporary deployment files: {deployment}', file=sys.stderr)
     return root / 'NodeHarbor.exe'
-
-
-def prune_release_cache(release_root: Path, keep_output: Path) -> None:
-    """Keep .release tidy: remove old windows-* builds and temporary staging source snapshots."""
-    for entry in release_root.iterdir():
-        if entry == keep_output:
-            continue
-        if entry.is_dir() and (entry.name.startswith('windows-') and entry.name != 'windows-build-env'
-                               or entry.name.startswith('nodeharbor-')):
-            shutil.rmtree(entry, ignore_errors=True)
 
 
 def build(deploy_root: bool = True):
@@ -183,12 +216,14 @@ COLLECT(gui, console, a.binaries, a.datas, name='NodeHarbor', upx=False)
             if path.is_file(): package.write(path, 'NodeHarbor/' + path.relative_to(bundle).as_posix())
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     (output / 'SHA256SUMS.txt').write_text(f'{digest}  {archive.name}\n', encoding='ascii')
+    # Keep the source snapshot and all release artifacts for verification and rollback.
+    if work.resolve() == work:
+        try:
+            shutil.rmtree(work)
+        except OSError:
+            print(f'Could not remove this build\'s temporary work directory: {work}', file=sys.stderr)
     root_exe = str(deploy_to_root(bundle, ROOT)) if deploy_root else ''
-    # Clean temporary PyInstaller cache, staging source copy, and older build folders.
-    shutil.rmtree(work, ignore_errors=True)
-    shutil.rmtree(source, ignore_errors=True)
-    prune_release_cache(ROOT / '.release', output)
-    report = {'version': version, 'bundle': str(bundle), 'archive': str(archive),
+    report = {'version': version, 'source': str(source), 'bundle': str(bundle), 'archive': str(archive),
               'root_exe': root_exe, 'sha256': digest, 'source_files': count, 'decoded_modules_checked': modules}
     (ROOT / '.release/latest-windows.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
     print(json.dumps(report, indent=2))

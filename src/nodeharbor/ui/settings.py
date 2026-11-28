@@ -14,14 +14,33 @@ from ..storage import AppError, app_lock, write_yaml
 from .common import input_actions, open_help, open_path
 
 
+EDITABLE_FIELDS = (
+    'core_client_value', 'v2rayn_core_value', 'core_path', 'download_proxy_value',
+    'auto_local_proxy_value', 'port_value', 'mihomo_port_value', 'export_directory_value',
+)
+
+
 class SettingsPage:
     def __init__(self, app):
         self.app = app
+        self.form_ready = False
 
-    def render(self):
+    def capture_draft(self):
+        if not self.form_ready:
+            return None
+        app = self.app
+        return {
+            'snapshot': deepcopy(app.settings_snapshot),
+            'values': {name: getattr(app, name).get() for name in EDITABLE_FIELDS},
+            'core_profiles': dict(app.core_profiles),
+            'editing_core_client': app.editing_core_client,
+        }
+
+    def render(self, draft=None):
         app = self.app
         t = app.theme
-        settings = load_settings(app.paths)
+        self.form_ready = False
+        settings = draft['snapshot'] if draft is not None else load_settings(app.paths)
         app.settings_snapshot = deepcopy(settings)
 
         app.button(app.header_actions, '保存设置', app.save_settings, True, True).pack(side='right')
@@ -197,6 +216,14 @@ class SettingsPage:
         spacer = tk.Frame(app.main, bg=t['bg'], height=12)
         spacer.pack(fill='x')
         app.show_downloads(app.main)
+
+        if draft is not None:
+            app.core_profiles = draft['core_profiles']
+            app.editing_core_client = draft['editing_core_client']
+            for name, value in draft['values'].items():
+                getattr(app, name).set(value)
+            app.update_core_hint()
+        self.form_ready = True
 
     def _section(self, title: str):
         outer, panel = self.app.card(self.app.main, padx=22, pady=18)

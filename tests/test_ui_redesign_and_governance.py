@@ -66,7 +66,7 @@ def test_onboarding_steps_reflect_workflow_progress():
     assert steps[2]['status'] == 'warn'
 
 
-def test_ui_theme_validation_and_live_switch(tmp_path):
+def test_ui_theme_validation_and_live_switch_preserves_settings_draft(tmp_path, monkeypatch):
     paths = Paths(tmp_path)
     initialize(paths)
     assert load_settings(paths)['ui']['theme'] == 'obsidian'
@@ -84,12 +84,39 @@ def test_ui_theme_validation_and_live_switch(tmp_path):
     app = Desktop(root, paths)
     try:
         assert app.theme_name == 'obsidian'
+        app.show('settings')
+        app.port_value.set('12345')
+        app.core_path.set('unsaved-Mihomo.exe')
+        app.core_client_value.set('v2rayN')
+        app.change_core_client()
+        app.v2rayn_core_value.set('mihomo')
+        app.auto_local_proxy_value.set(False)
         app.toggle_theme()
         assert app.theme_name == 'daylight'
         assert load_settings(paths)['ui']['theme'] == 'daylight'
+        assert app.port_value.get() == '12345'
+        assert app.core_client_value.get() == 'v2rayN'
+        assert app.v2rayn_core_value.get() == 'mihomo'
+        assert app.core_profiles['Mihomo'] == 'unsaved-Mihomo.exe'
+        assert not app.auto_local_proxy_value.get()
+        assert load_settings(paths)['subscription']['port'] == DEFAULTS['subscription']['port']
+        app.core_profiles['Mihomo'] = ''
+        app.save_settings()
+        assert load_settings(paths)['subscription']['port'] == 12345
+
+        app.port_value.set('12346')
+        external = load_settings(paths)
+        external['subscription']['port'] = 12347
+        write_yaml(paths.config / 'settings.yaml', external)
         app.set_theme('obsidian')
         assert app.theme_name == 'obsidian'
         assert load_settings(paths)['ui']['theme'] == 'obsidian'
+        assert app.port_value.get() == '12346'
+        errors = []
+        monkeypatch.setattr('nodeharbor.ui.settings.messagebox.showerror', lambda title, message, **_: errors.append(message))
+        app.save_settings()
+        assert errors and '另一项操作修改' in errors[0]
+        assert load_settings(paths)['subscription']['port'] == 12347
     finally:
         app.close()
 

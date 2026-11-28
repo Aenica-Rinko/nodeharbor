@@ -77,3 +77,51 @@ def test_staged_secret_cannot_hide_behind_clean_worktree(tmp_path):
     path.write_text('Clean working copy', encoding='utf-8')
     with pytest.raises(release.AuditError, match='github-token'):
         release.audit(tmp_path)
+
+
+@pytest.mark.parametrize(('existing', 'locked_step'), [
+    (True, 'backup'),
+    (True, 'install'),
+    (False, 'install'),
+])
+def test_root_deployment_restores_program_files_after_replace_failure(tmp_path, monkeypatch, existing, locked_step):
+    scripts = Path(__file__).resolve().parents[1] / 'scripts'
+    monkeypatch.syspath_prepend(str(scripts / 'windows'))
+    import build_exe
+
+    root = tmp_path / 'workspace'
+    bundle = tmp_path / 'bundle'
+    program_files = ('NodeHarbor.exe', 'NodeHarbor.Console.exe', '_internal/runtime.txt')
+    for name in program_files:
+        put(bundle, name, 'new')
+        if existing:
+            put(root, name, 'old')
+    put(root, 'config/settings.yaml', 'user data')
+    prior_archive = put(root, '.release/windows-old/release.zip', 'old release')
+    prior_source = put(root, '.release/nodeharbor-old/README.md', 'audited source')
+
+    replace = build_exe.os.replace
+
+    def replace_with_lock(source, destination):
+        if locked_step == 'backup' and source == root / 'NodeHarbor.Console.exe':
+            raise PermissionError('console is in use')
+        if locked_step == 'install' and source.parent.name == 'staged' and destination == root / 'NodeHarbor.exe':
+            raise PermissionError('GUI replacement failed')
+        return replace(source, destination)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(build_exe.os, 'replace', replace_with_lock)
+        with pytest.raises(PermissionError):
+            build_exe.deploy_to_root(bundle, root)
+    for name in program_files:
+        if existing:
+            assert (root / name).read_text() == 'old'
+        else:
+            assert not (root / name).exists()
+    assert not (root / '.release/root-deployment').exists()
+
+    assert build_exe.deploy_to_root(bundle, root) == root / 'NodeHarbor.exe'
+    assert all((root / name).read_text() == 'new' for name in program_files)
+    assert (root / 'config/settings.yaml').read_text() == 'user data'
+    assert prior_archive.read_text() == 'old release'
+    assert prior_source.read_text() == 'audited source'

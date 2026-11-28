@@ -4,7 +4,7 @@
 
 **公开免费节点本地发现、隔离实测与多客户端导出工作台**
 
-支持 **Mihomo** · **Clash-Verge-Rev** · **v2rayN** — 本地离线运行、原子导出事务、不伪造测速结论
+支持 **Mihomo** · **Clash-Verge-Rev** · **v2rayN**。应用在本机运行，搜索来源、获取和检测节点时需要联网。
 
 [![Release](https://img.shields.io/badge/release-v1.3.0--beta.3-6366F1?style=flat-square)](https://github.com/Aenica-Rinko/nodeharbor/releases/tag/v1.3.0-beta.3)
 [![Platform](https://img.shields.io/badge/Windows-x64-0EA5E9?style=flat-square)](https://github.com/Aenica-Rinko/nodeharbor/releases/tag/v1.3.0-beta.3)
@@ -19,7 +19,7 @@
 
 ## 为什么选择 NodeHarbor
 
-大多数免费节点抓取脚本只关心“能不能抓下来”，却混用订阅状态与连通性结果、直接覆盖正在使用的配置文件，甚至在日志和诊断中泄露凭据。**NodeHarbor** 选择用工程边界把每一步做扎实：
+NodeHarbor 分别记录订阅下载和节点实测结果。生成的配置通过校验后才替换上一份，诊断报告按白名单提取字段。
 
 | 核心能力 | 设计说明 |
 | --- | --- |

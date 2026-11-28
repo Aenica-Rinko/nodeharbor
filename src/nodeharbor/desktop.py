@@ -296,6 +296,8 @@ class Desktop:
     def set_theme(self, name: str, persist: bool = True):
         if name not in ('obsidian', 'daylight'):
             return
+        draft = self.controller('settings').capture_draft() if self.page == 'settings' else None
+        scroll_position = self.canvas.yview()[0]
         self.theme_name = name
         self.theme = get_theme(name)
         if persist and not self.busy:
@@ -306,10 +308,14 @@ class Desktop:
                         settings.setdefault('ui', {})['theme'] = name
                         settings = validate_settings(self.paths, settings)
                         write_yaml(self.paths.config / 'settings.yaml', settings)
+                    if draft is not None:
+                        # Preserve the baseline for all other fields so save still detects external edits.
+                        draft['snapshot']['ui']['theme'] = name
             except (AppError, OSError):
                 pass
         self._apply_shell_theme()
-        self.show(self.page)
+        self.show(self.page, settings_draft=draft)
+        self.canvas.yview_moveto(scroll_position)
         self.render_task_progress()
 
     def toggle_theme(self):
@@ -433,7 +439,7 @@ class Desktop:
                 font=('Microsoft YaHei UI', 10, 'bold' if active else 'normal'),
             )
 
-    def show(self, page: str):
+    def show(self, page: str, *, settings_draft=None):
         self.page = page
         self.actions = []
         for child in self.main.winfo_children():
@@ -453,7 +459,11 @@ class Desktop:
         if self.task_progress and page == 'logs':
             self.show_task_progress()
         try:
-            self.controller(page).render()
+            controller = self.controller(page)
+            if settings_draft is None:
+                controller.render()
+            else:
+                controller.render(draft=settings_draft)
         except (AppError, OSError) as error:
             message = str(error) if isinstance(error, AppError) else '无法读取本地文件，请检查目录权限。'
             card, body = self.card(self.main, padx=18, pady=14, border=t['err_border'])

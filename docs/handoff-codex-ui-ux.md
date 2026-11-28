@@ -2,6 +2,8 @@
 
 本报告记录本次围绕**新手上手体验、桌面 UI/交互/主题重设计、桌面壳解耦、来源健康治理及本地回环代理修复**所做的全部改动，供后续继续维护与迭代参考。
 
+本文记录 Beta 3 的实现。后续构建的根目录更新、回滚和清理行为见[发布流程](releasing.md#windows-exe)。
+
 ---
 
 ## 一、改动总览
@@ -114,3 +116,27 @@
 - 多 DPI 独立界面检查：`python -B scripts/windows/check_ui.py` — 32/32 独立进程场景通过（8 场景 × 100% / 125% / 150% / 200%）。
 - 客户端格式检查：`python -B scripts/windows/check_clients.py --format-only` — 通过（7 种协议往返一致）。
 - 发布与隐私规则审计：`python scripts/release.py --check` — 通过。
+
+---
+
+## 六、GitHub 发布与项目介绍更新记录（2026-11-28）
+
+1. **版本与提交信息**
+   - 版本同步升级：`src/nodeharbor/__init__.py` 与 `pyproject.toml` 同步更新为 `1.3.0b3`，对应 Git 标签与预发布版本 `v1.3.0-beta.3`。
+   - 提交哈希：`36c0532d3c3fef03a4f6e8849a88724a0f71a509`（推送到 `origin/main` 与 `v1.3.0-beta.3`）。
+   - 提交身份：`Aenica-Rinko <141762950+Aenica-Rinko@users.noreply.github.com>`（使用公开 GitHub noreply 邮箱，未暴露私人邮箱）。
+
+2. **GitHub 仓库主页与介绍编排**
+   - 重写根目录 `README.md`：包含顶部徽章、核心能力对比表、暗夜/浅色双主题 2×2 界面预览、四步快速上手、结果诚实性说明、隐私边界与开发测试指引。
+   - 重新生成 4 张离线隔离演示截图（`docs/images/{onboarding,public-sources,export-guide,task-progress}.png`），全部基于临时目录与虚构节点（`example.com`）渲染，不含任何本机路径或真实配置。
+   - 更新 GitHub 仓库 About 描述与 9 个主题标签（`mihomo`, `clash-verge-rev`, `v2rayn`, `xray`, `proxy-manager`, `subscription-manager`, `windows`, `python`, `tkinter`）。
+
+3. **发布资产与隐私复检**
+   - GitHub Release 地址：`https://github.com/Aenica-Rinko/nodeharbor/releases/tag/v1.3.0-beta.3`（Prerelease）。
+   - 上传的 4 项发行文件（均已通过本机 `config/*` 敏感值基线扫描与白名单检查）：
+     - `NodeHarbor-1.3.0b3-windows-x64.zip`（SHA-256：`ab3052e5ea010d59dd9982ebc898ab985d154f3c0fc4ad8be9ad4ddc31e8b0f1`，1030 个内嵌模块审计 + `check_exe.py` 10/10 通过）
+     - `nodeharbor-1.3.0b3-py3-none-any.whl`（SHA-256：`d2c2ed6fb1057a83b6591995ce4acef90b62b48a9878666016cb6b56aab8e01a`）
+     - `nodeharbor-1.3.0b3.tar.gz`（SHA-256：`764f00e3e684fa73109a025b52c6c7f93774047ecc3a1071fe1e129da6fc29cf`）
+     - `SHA256SUMS.txt`
+   - 推送严格通过隔离暂存克隆完成：仅复制 `scripts/release.py` 允许的 111 个公开文件，并对 Git 暂存区字节（`git show :<path>`）逐一执行隐私扫描后才提交推送；根目录 `NodeHarbor.exe`、`_internal/`、`config/` 私人配置、`data/`、`output/`、`runtime/mihomo.exe`、`logs/` 均未进入仓库。
+   - 本机工作区根目录 `NodeHarbor.exe` 已同步更新为 `1.3.0b3` 最新构建。

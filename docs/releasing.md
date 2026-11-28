@@ -12,7 +12,9 @@
 
 ## Windows EXE
 
-在 64 位 Windows 上安装 `.[windows]` 后运行 `python scripts/windows/build_exe.py`。脚本先执行源码隐私检查，创建新的干净源码副本，再构建共享运行时的桌面与 Console 程序。构建与审计通过后，会在 `.release/windows-<version>-<id>/` 生成可分发的完整 ZIP（包含 EXE、配套运行库、文档和完整第三方许可），同时将最新的 `NodeHarbor.exe`、`NodeHarbor.Console.exe` 和 `_internal/` 同步到项目根目录方便本机直接双击运行，并自动清理旧构建缓存与临时源码副本（传 `--no-root-deploy` 可跳过根目录同步）。Mihomo 不随包分发。
+在 64 位 Windows 上安装 `.[windows]` 后运行 `python scripts/windows/build_exe.py`。脚本执行隐私检查，并从审计后的源码副本构建桌面与 Console 程序。完整 ZIP 保存在 `.release/windows-<version>-<id>/`，包含 EXE、配套运行库、文档和第三方许可。检测核心需单独安装。
+
+默认会同步根目录的两个 EXE 和 `_internal/`。更新前退出正在运行的 NodeHarbor。脚本先暂存新版和旧版文件，替换出错时回滚。若系统同时阻止回滚，恢复文件会留在 `.release/root-deployment/`，错误会显示该路径。传 `--no-root-deploy` 可仅打包。每次构建只清理当次临时文件，保留旧发行包和已审计的源码快照。
 
 运行 `python scripts/windows/check_exe.py <NodeHarbor 目录>` 检查实际冻结程序。该检查清除子进程环境中的 Python 路径，验证默认数据目录、初始化、状态命令、所有 GUI 页面、后台 JSON 管道和取消，使用临时数据与本机 HTTP 服务。
 
