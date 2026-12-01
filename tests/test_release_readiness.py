@@ -194,11 +194,15 @@ def test_restylings_replace_tcl_callbacks(tmp_path):
     app = starter(tmp_path)
     try:
         button = app.cancel_button
+        initial = len(button._tclCommands or ())
         for index in range(5):
             previous = tuple(binding for _, binding in button._theme_bindings)
             style_button(button, get_theme('daylight' if index % 2 else 'obsidian'), 'ghost')
+            current = {binding for _, binding in button._theme_bindings}
             for binding in previous:
-                assert not app.root.tk.call('info', 'commands', binding)
+                if binding not in current:
+                    assert not app.root.tk.call('info', 'commands', binding)
+            assert len(button._tclCommands or ()) == initial
     finally:
         app.close()
     assert not app._controllers
