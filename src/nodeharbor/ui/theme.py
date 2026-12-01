@@ -444,6 +444,8 @@ def style_button(button: tk.Button, theme: dict[str, str], variant: str = 'secon
 
     for sequence, binding in getattr(button, '_theme_bindings', ()):
         button.unbind(sequence, binding)
+        if button.tk.call('info', 'commands', binding):
+            button.deletecommand(binding)
     button._theme_bindings = (
         ('<Enter>', button.bind('<Enter>', on_enter, add='+')),
         ('<Leave>', button.bind('<Leave>', on_leave, add='+')),

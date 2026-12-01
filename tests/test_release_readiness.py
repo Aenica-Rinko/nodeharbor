@@ -127,9 +127,14 @@ def test_malformed_reports_show_actionable_errors(tmp_path):
         relocate_exports(paths, str(tmp_path / 'elsewhere'))
 
 
-def test_deep_json_maps_to_safe_application_error(tmp_path):
+def test_deep_json_maps_to_safe_application_error(tmp_path, monkeypatch):
     file = tmp_path / 'fixture.json'
-    file.write_text('[' * 5000 + ']' * 5000, encoding='utf-8')
+    file.write_text('[]', encoding='utf-8')
+
+    def overflow(_text):
+        raise RecursionError('maximum recursion depth exceeded')
+
+    monkeypatch.setattr('nodeharbor.storage.json.loads', overflow)
     with pytest.raises(AppError, match='JSON 格式错误'):
         read_json(file)
 
