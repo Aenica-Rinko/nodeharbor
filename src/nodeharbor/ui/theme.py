@@ -166,8 +166,21 @@ THEMES: dict[str, dict[str, str]] = {
 DEFAULT_THEME = 'obsidian'
 
 
+def legacy_theme(name: str | None) -> str:
+    if name == 'system' and os.name == 'nt':
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r'Software\Microsoft\Windows\CurrentVersion\Themes\Personalize') as key:
+                return 'daylight' if winreg.QueryValueEx(key, 'AppsUseLightTheme')[0] else 'obsidian'
+        except OSError:
+            pass
+    return {'graphite': 'obsidian', 'ocean': 'obsidian', 'paper': 'daylight', 'sage': 'daylight'}.get(
+        name, name if name in THEMES else DEFAULT_THEME)
+
+
 def get_theme(name: str | None) -> dict[str, str]:
-    return THEMES.get(name or DEFAULT_THEME, THEMES[DEFAULT_THEME])
+    return THEMES[legacy_theme(name)]
 
 
 def apply_window_chrome(window: tk.Misc, theme: dict[str, str]) -> None:
@@ -429,8 +442,12 @@ def style_button(button: tk.Button, theme: dict[str, str], variant: str = 'secon
         if str(button.cget('state')) != 'disabled':
             button.configure(bg=bg, highlightbackground=border)
 
-    button.bind('<Enter>', on_enter, add='+')
-    button.bind('<Leave>', on_leave, add='+')
+    for sequence, binding in getattr(button, '_theme_bindings', ()):
+        button.unbind(sequence, binding)
+    button._theme_bindings = (
+        ('<Enter>', button.bind('<Enter>', on_enter, add='+')),
+        ('<Leave>', button.bind('<Leave>', on_leave, add='+')),
+    )
     return button
 
 

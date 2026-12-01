@@ -12,9 +12,16 @@ from ..nodes import identity
 from ..public_links import HOSTING_TYPES, UNKNOWN_HOSTING, node_hosting
 from ..source_plan import nonnegative
 from ..storage import AppError
-from .common import display_time
+from .common import display_time, trace_while_mounted
 from .presentation import node_evidence, quality_label
 from .theme import configure_tree_tags, style_text
+
+SORT_HEADINGS = {
+    'name': ('节点名称', '名称'),
+    'delay': ('延迟 ms', '延迟优先'),
+    'quality': ('检测结果', '稳定性优先'),
+    'hosting': ('订阅托管类型', '托管类型'),
+}
 
 
 class NodesPage:
@@ -53,7 +60,7 @@ class NodesPage:
         order = ttk.Combobox(
             tools,
             textvariable=app.sort_nodes,
-            values=('稳定性优先', '延迟优先', '名称', '来源'),
+            values=('稳定性优先', '延迟优先', '名称', '来源', '托管类型'),
             state='readonly',
             width=10,
         )
@@ -101,8 +108,7 @@ class NodesPage:
         )
         configure_tree_tags(app.tree, t)
 
-        sort_map = {'name': '名称', 'delay': '延迟优先', 'quality': '稳定性优先', 'hosting': '来源'}
-        app.tree.heading('hosting', text='订阅托管类型', command=lambda: self._sort_by('来源'))
+        app.tree.heading('hosting', command=lambda: self._sort_by('托管类型'))
         app.tree.column('hosting', width=210, minwidth=100)
         for key, label_text, width in [
             ('name', '节点名称', 180),
@@ -112,7 +118,7 @@ class NodesPage:
             ('quality', '检测结果', 100),
             ('source', '来源', 180),
         ]:
-            cmd = (lambda mode=sort_map[key]: self._sort_by(mode)) if key in sort_map else None
+            cmd = (lambda mode=SORT_HEADINGS[key][1]: self._sort_by(mode)) if key in SORT_HEADINGS else None
             if cmd:
                 app.tree.heading(key, text=label_text, command=cmd)
             else:
@@ -137,16 +143,20 @@ class NodesPage:
         app.node_count = tk.StringVar()
         tk.Label(meta_bar, textvariable=app.node_count, bg=t['bg'], fg=t['muted'], font=('Microsoft YaHei UI', 9)).pack(side='left')
         app.label(meta_bar, '点击表头可快速排序 · 认证凭据已脱敏', size=9, color=t['muted']).pack(side='right')
+        app.node_reset_row = tk.Frame(app.main, bg=t['bg'])
+        app.node_reset_button = app.button(app.node_reset_row, '重置筛选', self.reset_filters)
+        app.node_reset_button.pack(side='left', pady=(0, 8))
 
         detail_outer, detail = app.card(app.main, padx=16, pady=12)
         detail_outer.pack(fill='x')
         detail_head = tk.Frame(detail, bg=t['surface'])
         detail_head.pack(fill='x', pady=(0, 6))
         app.label(detail_head, '节点详情与检测依据', bold=True).pack(side='left')
-        app.button(detail_head, '复制服务器', self._copy_selected_server, variant='ghost').pack(side='right')
+        app.copy_server_button = app.button(detail_head, '复制服务器', self._copy_selected_server, variant='ghost')
+        app.copy_server_button.pack(side='right')
         detail_wrap = tk.Frame(detail, bg=t['surface'])
         detail_wrap.pack(fill='x')
-        app.node_detail = tk.Text(detail_wrap, height=4, wrap='word', state='disabled', padx=6, pady=4)
+        app.node_detail = tk.Text(detail_wrap, height=5, wrap='word', state='disabled', padx=8, pady=4)
         style_text(app.node_detail, t, bg=t['surface_alt'], fg=t['ink_secondary'])
         scrollbar = ttk.Scrollbar(detail_wrap, orient='vertical', command=app.node_detail.yview)
         app.node_detail.configure(yscrollcommand=scrollbar.set)
@@ -154,12 +164,21 @@ class NodesPage:
         scrollbar.pack(side='right', fill='y')
 
         app.tree.bind('<<TreeviewSelect>>', lambda _: app.describe_node())
-        app.search.trace_add('write', lambda *_: app.fill_nodes(reload=False))
+        trace_while_mounted(entry, app.search, lambda *_: app.fill_nodes(reload=False))
         app.fill_nodes()
 
     def _sort_by(self, mode: str):
         self.app.sort_nodes.set(mode)
         self.app.fill_nodes(reload=False)
+
+    def reset_filters(self):
+        app = self.app
+        for variable in app.node_filters.values():
+            variable.set('全部')
+        if app.search.get():
+            app.search.set('')
+        else:
+            app.fill_nodes(reload=False)
 
     def _copy_selected_server(self):
         app = self.app
@@ -170,6 +189,7 @@ class NodesPage:
         node = app.node_rows.get(selection[0])
         if node:
             app.copy(f"{node['server']}:{node['port']}")
+            app.button_feedback(app.copy_server_button, '✓ 已复制')
             app.state_text.set('节点服务器地址已复制（不含认证凭据）。')
 
     def toggle_node_filters(self):
@@ -259,6 +279,10 @@ class NodesPage:
             key = lambda n: n['name'].casefold()
         elif app.sort_nodes.get() == '来源':
             key = lambda n: ' / '.join(origins.get(identity(n), []))
+        elif app.sort_nodes.get() == '托管类型':
+            key = lambda n: ' / '.join(hosting.get(identity(n)) or [UNKNOWN_HOSTING])
+        for column, (label, mode) in SORT_HEADINGS.items():
+            app.tree.heading(column, text=label + (' ↓' if app.sort_nodes.get() == mode else ''))
         if reload:
             for name, values in [
                 ('protocol', sorted({n['type'] for n in nodes})),
@@ -310,6 +334,10 @@ class NodesPage:
                 ),
             )
         app.node_count.set(f'显示 {len(app.node_rows)} / {len(nodes)} 个节点')
+        if nodes and not app.node_rows:
+            app.node_reset_row.pack(after=app.node_table_frame, fill='x', pady=(8, 0))
+        else:
+            app.node_reset_row.pack_forget()
         for index, node in app.node_rows.items():
             if identity(node) == selected_id:
                 app.tree.selection_set(index)

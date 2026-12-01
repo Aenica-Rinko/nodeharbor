@@ -9,6 +9,28 @@ from pathlib import Path
 
 from .storage import AppError, read_yaml
 
+UI_THEMES = ('system', 'graphite', 'paper', 'ocean', 'sage')
+LEGACY_THEMES = {'obsidian': 'graphite', 'daylight': 'paper'}
+WINDOW_DEFAULTS = {'width': 1200, 'height': 820, 'x': None, 'y': None, 'maximized': False}
+
+
+def window_settings(value):
+    """Ignore malformed optional geometry without preventing application startup."""
+    result = WINDOW_DEFAULTS.copy()
+    if not isinstance(value, dict):
+        return result
+    for key, low, high in (('width', 640, 7680), ('height', 480, 4320),
+                           ('x', -32768, 32767), ('y', -32768, 32767)):
+        number = value.get(key)
+        if type(number) is int and low <= number <= high:
+            result[key] = number
+    if type(value.get('maximized')) is bool:
+        result['maximized'] = value['maximized']
+    if result['x'] is None or result['y'] is None:
+        result.update(x=None, y=None)
+    return result
+
+
 DEFAULTS = {
     "version": 1,
     "fetch": {"workers": 6, "timeout_seconds": 15, "retries": 2,
@@ -26,7 +48,7 @@ DEFAULTS = {
     "subscription": {"port": 8199},
     "task": {"timeout_seconds": 1800},
     "exports": {"keep_generations": 5, "directory": "", "mihomo_port": 7890},
-    "ui": {"theme": "obsidian"},
+    "ui": {"theme": "system", "window": WINDOW_DEFAULTS.copy()},
 }
 
 
@@ -44,8 +66,12 @@ def validate_settings(paths, raw):
     out.pop('upload', None)
     for section in ("fetch", "verification", "subscription", "task", "exports", "ui"):
         if not isinstance(out.get(section), dict): raise AppError(f"配置项 {section} 必须是对象。")
-    if out['ui'].get('theme') not in ('obsidian', 'daylight'):
-        raise AppError('ui.theme 必须是 obsidian（深色）或 daylight（浅色）。')
+    theme = out['ui'].get('theme')
+    if isinstance(theme, str):
+        theme = LEGACY_THEMES.get(theme, theme)
+    if theme not in UI_THEMES:
+        raise AppError('ui.theme 必须是 system、graphite、paper、ocean 或 sage。')
+    out['ui'].update(theme=theme, window=window_settings(out['ui'].get('window')))
     for key in ('sources', 'github_public_pool'): out['fetch'].pop(key, None)
     for section, key in (("fetch", "use_history"), ('fetch', 'auto_local_proxy')):
         if type(out[section].get(key)) is not bool:
@@ -119,6 +145,7 @@ def resolve_core_path(paths, configured, kind='mihomo'):
         names = ('mihomo.exe', 'verge-mihomo.exe', 'clash-meta.exe', 'mihomo') if kind == 'mihomo' else ('xray.exe', 'xray')
         # Bounded search within the directory explicitly selected by the user.
         visited = 0
+        base_root = root.resolve()
         for folder, children, files in os.walk(root, followlinks=False):
             visited += 1
             if visited > 500: break
@@ -126,9 +153,12 @@ def resolve_core_path(paths, configured, kind='mihomo'):
             if len(base.relative_to(root).parts) >= 4: children[:] = []
             children[:] = sorted(c for c in children if not (base / c).is_symlink()
                                  and not getattr(base / c, 'is_junction', lambda: False)()
-                                 and (base / c).resolve().is_relative_to(root.resolve()))
+                                 and (base / c).resolve().is_relative_to(base_root))
             for name in names:
-                if name in files: return (base / name).resolve()
+                if name in files:
+                    candidate = (base / name).resolve()
+                    if candidate.is_relative_to(base_root) and candidate.is_file():
+                        return candidate
         raise AppError(f'选中的是客户端或安装目录，但没有找到 {"Xray" if kind == "xray" else "Mihomo"} 核心。请选择真正的核心文件，或下载对应核心。')
     raise AppError('选择的核心文件不存在，请在设置中重新选择。')
 

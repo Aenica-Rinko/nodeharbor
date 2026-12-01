@@ -32,7 +32,8 @@ def make_icon(path):
 
 def copy_licenses(bundle, source):
     folder = bundle / 'licenses'; folder.mkdir()
-    for name in ('requests', 'PyYAML', 'urllib3', 'idna', 'charset-normalizer', 'certifi', 'pyinstaller'):
+    for name in ('requests', 'PyYAML', 'urllib3', 'idna', 'charset-normalizer', 'certifi', 'pyinstaller',
+                 'pywebview', 'pythonnet', 'clr_loader', 'cffi', 'pycparser', 'bottle', 'typing_extensions'):
         distribution = metadata.distribution(name)
         files = [p for p in distribution.files or []
                  if p.name.lower().startswith(('license', 'copying')) and p.suffix not in {'.py', '.pyc'}]
@@ -157,10 +158,30 @@ def deploy_to_root(bundle: Path, root: Path) -> Path:
     return root / 'NodeHarbor.exe'
 
 
+def validate_build_dependencies(root):
+    import tomllib
+    from packaging.requirements import Requirement
+
+    project = tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))
+    settings = project['project']
+    requirements = (project['build-system']['requires'] + settings['dependencies']
+                    + settings['optional-dependencies']['windows'])
+    for raw in requirements:
+        requirement = Requirement(raw)
+        if requirement.marker and not requirement.marker.evaluate():
+            continue
+        try:
+            installed = metadata.version(requirement.name)
+        except metadata.PackageNotFoundError:
+            raise RuntimeError(f'Build dependency is missing: {requirement.name}') from None
+        if installed not in requirement.specifier:
+            raise RuntimeError(f'Build dependency is outside the required version range: {requirement}')
+
+
 def build(deploy_root: bool = True):
-    if os.name != 'nt' or struct.calcsize('P') != 8:
-        raise RuntimeError('Build on 64-bit Windows using 64-bit CPython')
-    metadata.version('pyinstaller')
+    if os.name != 'nt' or struct.calcsize('P') != 8 or sys.version_info < (3, 11):
+        raise RuntimeError('Build on 64-bit Windows using 64-bit CPython 3.11 or newer')
+    validate_build_dependencies(ROOT)
     source, count = release.prepare(ROOT)
     project = source / 'src/nodeharbor/__init__.py'
     import ast
@@ -188,9 +209,14 @@ def build(deploy_root: bool = True):
     spec = work / 'NodeHarbor.spec'
     spec.write_text(f'''
 from pathlib import Path
+from PyInstaller.utils.hooks import collect_all
 root = Path({str(source)!r})
+webview_data, webview_binaries, webview_imports = collect_all('webview')
+net_data, net_binaries, net_imports = collect_all('pythonnet')
 a = Analysis([str(root/'scripts/windows/frozen_gui.py'), str(root/'scripts/windows/frozen_console.py')],
-             pathex=[str(root/'src')], binaries=[], datas=[], hiddenimports=[],
+             pathex=[str(root/'src')], binaries=webview_binaries + net_binaries,
+             datas=webview_data + net_data + [(str(root/'src/nodeharbor/web'), 'nodeharbor/web')],
+             hiddenimports=['clr', 'clr_loader'] + webview_imports + net_imports,
              excludes=['pytest', 'pip', 'PIL'], noarchive=False, optimize=1)
 pyz = PYZ(a.pure)
 gui_scripts = [s for s in a.scripts if s[0] != 'frozen_console']
@@ -210,6 +236,12 @@ COLLECT(gui, console, a.binaries, a.datas, name='NodeHarbor', upx=False)
     bundle = output / 'app/NodeHarbor'
     copy_licenses(bundle, source)
     modules = audit_bundle(bundle, ROOT)
+    # Verify the frozen bundle even when deployment was requested.
+    smoke = subprocess.run([sys.executable, '-B', str(source / 'scripts/windows/check_exe.py'), str(bundle)],
+                           capture_output=True, encoding='utf-8', errors='replace', timeout=90)
+    (output / 'smoke.log').write_text(smoke.stdout + smoke.stderr, encoding='utf-8')
+    if smoke.returncode:
+        raise RuntimeError('Frozen bundle installation check failed; inspect this build’s smoke.log')
     archive = output / f'NodeHarbor-{version}-windows-x64.zip'
     with zipfile.ZipFile(archive, 'x', zipfile.ZIP_DEFLATED, compresslevel=9) as package:
         for path in sorted(bundle.rglob('*')):

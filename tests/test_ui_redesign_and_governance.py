@@ -69,13 +69,13 @@ def test_onboarding_steps_reflect_workflow_progress():
 def test_ui_theme_validation_and_live_switch_preserves_settings_draft(tmp_path, monkeypatch):
     paths = Paths(tmp_path)
     initialize(paths)
-    assert load_settings(paths)['ui']['theme'] == 'obsidian'
+    assert load_settings(paths)['ui']['theme'] == 'system'
 
     write_yaml(paths.config / 'settings.yaml', {'ui': {'theme': 'invalid-theme'}})
     with pytest.raises(AppError, match='ui.theme'):
         load_settings(paths)
 
-    write_yaml(paths.config / 'settings.yaml', DEFAULTS)
+    write_yaml(paths.config / 'settings.yaml', {**DEFAULTS, 'ui': {'theme': 'obsidian'}})
     try:
         root = tk.Tk()
     except tk.TclError:
@@ -93,7 +93,7 @@ def test_ui_theme_validation_and_live_switch_preserves_settings_draft(tmp_path, 
         app.auto_local_proxy_value.set(False)
         app.toggle_theme()
         assert app.theme_name == 'daylight'
-        assert load_settings(paths)['ui']['theme'] == 'daylight'
+        assert load_settings(paths)['ui']['theme'] == 'paper'
         assert app.port_value.get() == '12345'
         assert app.core_client_value.get() == 'v2rayN'
         assert app.v2rayn_core_value.get() == 'mihomo'
@@ -110,7 +110,7 @@ def test_ui_theme_validation_and_live_switch_preserves_settings_draft(tmp_path, 
         write_yaml(paths.config / 'settings.yaml', external)
         app.set_theme('obsidian')
         assert app.theme_name == 'obsidian'
-        assert load_settings(paths)['ui']['theme'] == 'obsidian'
+        assert load_settings(paths)['ui']['theme'] == 'graphite'
         assert app.port_value.get() == '12346'
         errors = []
         monkeypatch.setattr('nodeharbor.ui.settings.messagebox.showerror', lambda title, message, **_: errors.append(message))

@@ -36,7 +36,7 @@ def read_record(path):
         if len(raw) > 16 * 1024 * 1024: return {}, 'too_large'
         value = json.loads(raw)
         return (value, 'ok') if isinstance(value, dict) else ({}, 'invalid')
-    except (OSError, ValueError, UnicodeError): return {}, 'unreadable'
+    except (OSError, ValueError, RecursionError): return {}, 'unreadable'
 
 
 def timestamp(value):

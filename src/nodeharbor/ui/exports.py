@@ -6,7 +6,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 from tkinter.font import Font
 
-from ..client_exports import CLIENTS, filename, freshness, instructions, prepared
+from ..client_exports import CLIENTS, export_count, filename, freshness, instructions, prepared, report_section
 from ..config import find_core, load_settings
 from ..node_library import read_library
 from ..pipeline import status
@@ -71,8 +71,10 @@ class ExportsPage:
             ).pack(anchor='w', pady=(4, 0))
         if snapshot['library_stale'] or snapshot['known_failed']:
             app.button(first, '完整重新检测节点库', lambda: app.run('verify-library'), task=True).pack(anchor='w', pady=(8, 0))
+        current_client = None
         try:
             settings = load_settings(app.paths)
+            current_client = settings['verification']['core_client']
             find_core(app.paths, settings)
             core_hint = '检测核心已就绪，执行前会自动校验身份。需要更换核心时请前往“设置”。'
         except AppError:
@@ -108,22 +110,28 @@ class ExportsPage:
             ).pack(anchor='w', pady=(2, 0))
 
         app.client_export_links = {}
+        app.client_copy_buttons = {}
         cards = tk.Frame(app.main, bg=t['bg'])
         cards.pack(fill='x', pady=(0, 12))
         client_cards = []
-        for client in ('Mihomo', 'Clash-Verge-Rev', 'v2rayN'):
+        uri_summary = report_section(report_section(report, 'v2rayn'), 'free')
+        total = export_count(report_section(report, 'counts'), 'free')
+        for client in sorted(CLIENTS, key=lambda client: client != current_client):
             v2 = client == 'v2rayN'
             directory = app.paths.client_exports(client)
-            count = report.get('v2rayn', {}).get('free', {}).get('exported', 0) if v2 else report.get('counts', {}).get('free', 0)
+            count = export_count(uri_summary, 'exported') if v2 else total
             available = bool(report) and (directory / ('free.txt' if v2 else 'free.yaml')).is_file()
             card_border = t['ok_border'] if available and count and not snapshot['export_stale'] else t['border']
-            outer, card = app.card(cards, padx=16, pady=16, border=card_border)
+            outer, card = app.card(cards, padx=16, pady=16,
+                                   border=t['accent'] if client == current_client else card_border)
             client_cards.append(outer)
 
             top = tk.Frame(card, bg=t['surface'])
             top.pack(fill='x', pady=(0, 8))
             app.label(top, client, 13, bold=True).pack(side='left')
             app.badge(top, 'TXT 链接' if v2 else 'YAML 配置', tone='neutral').pack(side='right')
+            if client == current_client:
+                app.badge(card, '★ 当前客户端', tone='info').pack(anchor='w', pady=(0, 6))
 
             count_text = f'免费节点 {count} 个' if available else ('链接订阅 · TXT' if v2 else '客户端配置 · YAML')
             app.label(card, count_text, size=10, color=t['ink_secondary'], bold=available, wraplength=300, justify='left').pack(anchor='w')
@@ -152,6 +160,7 @@ class ExportsPage:
                 primary=available and bool(count),
             )
             copy_file.pack(side='left')
+            app.client_copy_buttons[client] = copy_file
             app.flow(actions)
             if not available or not count:
                 copy_file.configure(state='disabled')
@@ -178,12 +187,13 @@ class ExportsPage:
 
             app.button(card, '如何导入 ▾', toggle_help, variant='ghost').pack(anchor='w', pady=(2, 0))
             if v2:
-                skipped = report.get('v2rayn', {}).get('free', {})
-                if skipped.get('skipped'):
-                    reasons = '；'.join(f'{reason}（{number}）' for reason, number in skipped.get('reasons', {}).items())
+                skipped = export_count(uri_summary, 'skipped')
+                if skipped:
+                    reasons = '；'.join(f'{reason}（{number}）' for reason, number in report_section(uri_summary, 'reasons').items()
+                                       if isinstance(reason, str) and type(number) is int and number > 0)
                     app.label(
                         card,
-                        f"跳过 {skipped['skipped']} 个无法转换的节点：{reasons}。完整节点仍在 YAML 中。",
+                        f"跳过 {skipped} 个无法转换的节点。{reasons} 完整节点仍在 YAML 中。",
                         size=9,
                         color=t['warn_fg'],
                         wraplength=300,
@@ -217,6 +227,7 @@ class ExportsPage:
         if not path.is_file():
             raise AppError('此客户端文件尚未生成，请先生成导出。')
         app.copy(str(path))
+        app.button_feedback(getattr(app, 'client_copy_buttons', {}).get(client), '✓ 已复制')
         app.state_text.set('文件路径已复制。')
 
     def copy_export_links(self):
@@ -226,6 +237,7 @@ class ExportsPage:
         if not text.strip():
             raise AppError('链接文件为空，请重新生成导出。')
         app.copy(text)
+        app.button_feedback(getattr(app, 'client_copy_buttons', {}).get('v2rayN'), '✓ 已复制')
         app.state_text.set(f'已复制 {count} 个节点链接；在 v2rayN 节点列表按 Ctrl+V。粘贴会追加，旧节点不会自动删除。')
 
     def prepare_export(self, action):
@@ -255,8 +267,13 @@ class ExportsPage:
             prepared(app.paths, client)
             if not app.server:
                 port = load_settings(app.paths)['subscription']['port']
-                app.server = create_server(app.paths, port)
-                threading.Thread(target=app.server.serve_forever, daemon=True).start()
+                server = create_server(app.paths, port)
+                try:
+                    threading.Thread(target=server.serve_forever, daemon=True).start()
+                except RuntimeError:
+                    server.server_close()
+                    raise AppError('无法启动本地订阅线程，请重试。') from None
+                app.server = server
             url = f'http://127.0.0.1:{app.server.server_port}/' + filename(client, subscription=True)
             app.copy(url)
             app.state_text.set('服务已启动，地址已复制。' + instructions(client)[1])

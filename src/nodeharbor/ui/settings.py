@@ -11,7 +11,7 @@ from ..config import core_kind, find_core, load_settings, validate_core, validat
 from ..public_sources import selected_pools
 from ..source_catalog import enabled_urls
 from ..storage import AppError, app_lock, write_yaml
-from .common import input_actions, open_help, open_path
+from .common import input_actions, open_help, open_path, trace_while_mounted
 
 
 EDITABLE_FIELDS = (
@@ -24,6 +24,9 @@ class SettingsPage:
     def __init__(self, app):
         self.app = app
         self.form_ready = False
+        self.checking_core = None
+        self.checked_core = None
+        self.show_core_next = False
 
     def capture_draft(self):
         if not self.form_ready:
@@ -43,13 +46,10 @@ class SettingsPage:
         settings = draft['snapshot'] if draft is not None else load_settings(app.paths)
         app.settings_snapshot = deepcopy(settings)
 
-        app.button(app.header_actions, '保存设置', app.save_settings, True, True).pack(side='right')
-
-        try:
-            find_core(app.paths, settings)
-            core_found = True
-        except AppError:
-            core_found = False
+        app.save_settings_button = app.button(app.header_actions, '保存设置', app.save_settings, True, True)
+        app.save_settings_button.pack(side='right')
+        self.saved_core_found = self._core_located(settings)
+        self.saved_core_input = self._stored_core_input(settings)
 
         # 1. Guided Core Setup Card (with Top Beam)
         outer, panel = app.card(app.main, padx=22, pady=18, beam=True, border=t['border_strong'])
@@ -57,7 +57,8 @@ class SettingsPage:
         header = tk.Frame(panel, bg=t['surface'])
         header.pack(fill='x', pady=(0, 8))
         app.label(header, '用于检测节点的客户端与核心', 13, bold=True).pack(side='left')
-        app.badge(header, '✓ 核心已定位' if core_found else '● 待配置核心', tone='ok' if core_found else 'warn').pack(side='right')
+        self.core_badge_frame = header
+        app.core_badge = None
 
         guide_box = tk.Frame(panel, bg=t['surface_alt'], padx=12, pady=8, highlightthickness=1, highlightbackground=t['divider'])
         guide_box.pack(fill='x', pady=(0, 12))
@@ -91,7 +92,7 @@ class SettingsPage:
         input_actions(row, app.core_path, app.button, [('选择客户端 / 核心', app.pick_core, {})])
         app.label(
             panel,
-            '已有客户端：直接选它的主程序 (.exe)，应用会在安装目录自动查找核心。还没有客户端可使用页面下方的官方下载。',
+            '选择 Clash Verge.exe、v2rayN.exe 或 mihomo.exe。选客户端主程序时，只在该安装目录内定位内置核心。',
             size=9,
             color=t['muted'],
             wraplength=680,
@@ -111,8 +112,13 @@ class SettingsPage:
         app.core_hint_label.pack(fill='x', pady=(6, 10))
         app.button(panel, '检查核心是否可用', app.check_selected_core, task=True).pack(anchor='w')
         selector.bind('<<ComboboxSelected>>', app.change_core_client)
-        app.v2rayn_core_value.trace_add('write', lambda *_: app.update_core_hint())
+        trace_while_mounted(selector, app.v2rayn_core_value, lambda *_: app.update_core_hint())
         app.update_core_hint()
+
+        app.core_next_row = tk.Frame(panel, bg=t['info_bg'], padx=10, pady=5)
+        app.core_next_button = app.button(app.core_next_row, '下一步：前往公开源获取节点 →',
+                                          lambda: app.show('sources'), variant='ghost')
+        app.core_next_button.pack(anchor='w')
 
         # 2. Appearance Theme Card
         theme_panel = self._section('界面外观')
@@ -150,7 +156,8 @@ class SettingsPage:
         ).pack(anchor='w')
         app.label(panel, '下载代理（可选，例如 http://127.0.0.1:7890）', bold=True).pack(anchor='w', pady=(14, 6))
         app.download_proxy_value = tk.StringVar(value=settings['fetch']['proxy'])
-        ttk.Entry(panel, textvariable=app.download_proxy_value).pack(fill='x')
+        self.download_proxy_entry = ttk.Entry(panel, textvariable=app.download_proxy_value)
+        self.download_proxy_entry.pack(fill='x')
         app.label(
             panel,
             '用于公开源搜索和订阅下载；留空使用环境 / 系统代理。网络受限时可填正在运行的本地代理端口。',
@@ -224,6 +231,11 @@ class SettingsPage:
                 getattr(app, name).set(value)
             app.update_core_hint()
         self.form_ready = True
+        for variable in (app.core_client_value, app.core_path, app.v2rayn_core_value):
+            trace_while_mounted(selector, variable, lambda *_: self._refresh_core_badge())
+        self._refresh_core_badge()
+        if self.show_core_next and self.saved_core_found and app.refresh_export_pending().get('library_count') == 0:
+            app.core_next_row.pack(after=self.core_badge_frame, fill='x', pady=(0, 10))
 
     def _section(self, title: str):
         outer, panel = self.app.card(self.app.main, padx=22, pady=18)
@@ -232,7 +244,10 @@ class SettingsPage:
         return panel
 
     def pick_core(self):
-        chosen = filedialog.askopenfilename(title='选择客户端主程序或对应的核心文件', filetypes=[('可执行程序', '*.exe'), ('所有文件', '*')])
+        chosen = filedialog.askopenfilename(
+            title='选择 Clash Verge.exe / v2rayN.exe / mihomo.exe 或对应核心',
+            filetypes=[('可执行程序', '*.exe'), ('所有文件', '*')],
+        )
         if chosen:
             self.app.core_path.set(chosen)
 
@@ -259,7 +274,7 @@ class SettingsPage:
             app.core_hint_value.set('Xray 请选择 xray.exe；Mihomo 请选择 mihomo.exe。也可选择 v2rayN.exe 自动查找对应核心。sing-box 暂不作为检测后端。')
         else:
             app.core_type_row.pack_forget()
-            app.core_hint_value.set('请选择 mihomo.exe / verge-mihomo.exe；选择客户端主程序时会尝试自动定位内置核心。三个客户端路径分别保存，执行前检查身份。')
+            app.core_hint_value.set('请选择 Clash Verge.exe、mihomo.exe 或 verge-mihomo.exe。客户端主程序只用于定位同一安装目录内的核心。')
 
     def check_selected_core(self):
         app = self.app
@@ -272,7 +287,65 @@ class SettingsPage:
             core_paths=dict(app.core_profiles),
             v2rayn_core=app.v2rayn_core_value.get(),
         )
+        self.checking_core = self._core_input()
+        self.checked_core = None
+        self._refresh_core_badge()
         app.start_task('check-core', lambda control: app.inspect_core(settings, control), refresh=False)
+
+    def _core_input(self):
+        app = self.app
+        return app.core_client_value.get(), app.core_path.get().strip(), app.v2rayn_core_value.get()
+
+    def _stored_core_input(self, settings):
+        options = settings['verification']
+        client = options['core_client']
+        path = options['core_paths'][client] or (options['mihomo_path'] if client == 'Mihomo' else '')
+        return client, path, options['v2rayn_core']
+
+    def _core_located(self, settings):
+        try:
+            find_core(self.app.paths, settings)
+        except (AppError, OSError):
+            return False
+        return True
+
+    def _refresh_core_badge(self):
+        app = self.app
+        if app.page != 'settings' or not self.core_badge_frame.winfo_exists():
+            return
+        current = self._core_input()
+        if self.checked_core == current:
+            text, tone = '✓ 检查通过 · 请保存', 'info'
+        elif self.saved_core_input != current:
+            text, tone = '● 核心设置未保存', 'warn'
+        elif self.saved_core_found:
+            text, tone = '✓ 核心已定位', 'ok'
+        else:
+            text, tone = '● 待配置核心', 'warn'
+        if app.core_badge is not None:
+            if self.core_badge_text == text:
+                return
+            app.core_badge.destroy()
+        self.core_badge_text = text
+        app.core_badge = app.badge(self.core_badge_frame, text, tone=tone)
+        app.core_badge.pack(side='right')
+
+    def finish_core_check(self, success):
+        self.checked_core = self.checking_core if success else None
+        self.checking_core = None
+        if self.form_ready:
+            self._refresh_core_badge()
+
+    def focus_download_proxy(self):
+        if not self.form_ready:
+            return
+        app = self.app
+        entry = self.download_proxy_entry
+        entry.focus_set()
+        bounds = app.canvas.bbox('all')
+        if bounds and bounds[3]:
+            top = entry.winfo_rooty() - app.main.winfo_rooty()
+            app.canvas.yview_moveto(max(0, top - 50) / bounds[3])
 
     def inspect_core(self, settings, control):
         control.emit('core', 0, 1, '定位并检查核心；不会启动客户端代理或修改系统设置')
@@ -321,7 +394,7 @@ class SettingsPage:
                     raise AppError('下载代理应为完整的 HTTP/HTTPS 地址与端口，例如 http://127.0.0.1:7890。')
             settings['fetch']['proxy'] = proxy
             settings['fetch']['auto_local_proxy'] = app.auto_local_proxy_value.get()
-            settings.setdefault('ui', {})['theme'] = app.theme_name
+            settings.setdefault('ui', {})['theme'] = app.theme_preference
             settings = validate_settings(app.paths, settings)
             directory = app.export_directory_value.get().strip()
             if directory != settings['exports']['directory']:
@@ -335,6 +408,19 @@ class SettingsPage:
             app.export_client = app.core_client_value.get()
             app.settings_snapshot = load_settings(app.paths)
             app.state_text.set('设置已保存')
+            self.checked_core = None
+            self.saved_core_found = self._core_located(app.settings_snapshot)
+            self.saved_core_input = self._stored_core_input(app.settings_snapshot)
+            self._refresh_core_badge()
+            app.button_feedback(app.save_settings_button, '✓ 已保存')
+            old_core = self._stored_core_input(original)[1]
+            if (not old_core and self.saved_core_found and core
+                    and app.refresh_export_pending().get('library_count') == 0):
+                self.show_core_next = True
+                app.core_next_row.pack(after=self.core_badge_frame, fill='x', pady=(0, 10))
+                if app.canvas.winfo_width() > 1:
+                    app.main.update_idletasks()
+                    app.resize_content()
         except ValueError:
             messagebox.showerror('端口无效', '请输入 1024–65535 的整数。', parent=app.root)
         except (AppError, OSError) as exc:

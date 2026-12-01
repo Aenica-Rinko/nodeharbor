@@ -23,7 +23,7 @@ from ..source_catalog import (
 from ..source_plan import read_mapping, source_key
 from ..storage import AppError, app_lock, write_yaml
 from ..tasks import NETWORK_ERRORS
-from .common import display_time, input_actions
+from .common import display_time, input_actions, trace_while_mounted
 from .presentation import needs_attention, repeatedly_failing_sources, source_evidence, source_matches
 from .theme import apply_window_chrome, configure_tree_tags, style_text
 
@@ -34,6 +34,7 @@ class SourcesPage:
 
     def render(self):
         app = self.app
+        self.skip_checkbox_release = False
         t = app.theme
         settings = load_settings(app.paths)
         chosen = settings['fetch']['github_sources']
@@ -113,6 +114,7 @@ class SourcesPage:
         hosting_box.pack(side='left')
         hosting_box.bind('<<ComboboxSelected>>', lambda _: app.fill_public_sources())
         app.flow(filters)
+        app.source_reset_button = app.button(toolbar, '重置筛选', self.reset_filters)
 
         # Collapsible Advanced Panel (kept unmapped until toggled)
         app.source_advanced = tk.Frame(
@@ -207,9 +209,10 @@ class SourcesPage:
         scrollbar.grid(row=0, column=1, sticky='ns')
         horizontal.grid(row=1, column=0, sticky='ew')
         app.sources_tree.bind('<ButtonRelease-1>', self._source_click)
+        app.sources_tree.bind('<Double-1>', self._source_double_click)
         app.sources_tree.bind('<space>', lambda _: app.toggle_public_source())
         app.sources_tree.bind('<<TreeviewSelect>>', lambda _: app.describe_public_source())
-        app.source_query.trace_add('write', lambda *_: app.fill_public_sources())
+        trace_while_mounted(app.sources_tree, app.source_query, lambda *_: app.fill_public_sources())
 
         app.public_source_description = tk.StringVar()
         detail_outer, app.source_detail = app.card(app.source_body, padx=16, pady=12)
@@ -233,17 +236,17 @@ class SourcesPage:
 
         detail_body = tk.Frame(app.source_detail, bg=t['surface'])
         detail_body.pack(fill='x', pady=(8, 0))
-        app.source_detail_text = tk.Text(detail_body, width=22, height=3, wrap='word', state='disabled', padx=6, pady=4)
+        app.source_detail_text = tk.Text(detail_body, width=22, height=4, wrap='word', state='disabled', padx=8, pady=4)
         style_text(app.source_detail_text, t, bg=t['surface_alt'], fg=t['ink_secondary'])
         detail_scroll = ttk.Scrollbar(detail_body, orient='vertical', command=app.source_detail_text.yview)
         app.source_detail_text.configure(yscrollcommand=detail_scroll.set)
         app.source_detail_text.pack(side='left', fill='both', expand=True)
         detail_scroll.pack(side='right', fill='y')
-        app.public_source_description.trace_add('write', lambda *_: self._update_source_detail())
+        trace_while_mounted(app.source_detail_text, app.public_source_description, lambda *_: self._update_source_detail())
 
         app.label(
             app.main,
-            f'内置 {len(GITHUB_POOLS)} 个公开来源，点击第一列勾选框或按空格即可启停。下载成功不等于节点可用，仍需实测。',
+            f'内置 {len(GITHUB_POOLS)} 个公开来源。点击勾选框、双击来源行或按空格即可启停。',
             size=9,
             color=t['muted'],
             wraplength=760,
@@ -337,6 +340,10 @@ class SourcesPage:
             app.sources_tree.selection_set(selected)
         enabled = len(app.selected_public_sources) + sum(pool['enabled'] for pool in app.custom_pools)
         app.source_selection_hint.set(f'启用 {enabled} / {len(GITHUB_POOLS) + len(app.custom_pools)} · 显示 {len(app.sources_tree.get_children())}')
+        if app.sources_tree.get_children():
+            app.source_reset_button.pack_forget()
+        else:
+            app.source_reset_button.pack(anchor='w', pady=(8, 0))
         for title, (names, limit, per_source) in PRESETS.items():
             if (
                 set(names) == app.selected_public_sources
@@ -351,6 +358,30 @@ class SourcesPage:
             app.describe_public_source()
         else:
             app.public_source_description.set('选择来源查看最近成功时间、失败原因和各文件状态。内置来源可停用；自选来源可编辑或删除。')
+
+    def reset_filters(self):
+        app = self.app
+        app.source_filter.set('全部')
+        app.source_hosting.set('全部')
+        if app.source_query.get():
+            app.source_query.set('')
+        else:
+            app.fill_public_sources()
+
+    def reveal_custom_source(self, name):
+        app = self.app
+        row = next((f'pool-{i}' for i, pool in enumerate(app.custom_pools)
+                    if pool['name'].casefold() == name.casefold()), None)
+        app.fill_public_sources()
+        if row is None:
+            return
+        if not app.sources_tree.exists(row):
+            self.reset_filters()
+        if app.sources_tree.exists(row):
+            app.sources_tree.selection_set(row)
+            app.sources_tree.focus(row)
+            app.sources_tree.see(row)
+            app.describe_public_source()
 
     def describe_public_source(self):
         app = self.app
@@ -388,11 +419,13 @@ class SourcesPage:
             text += '\n贡献依据：' + source_evidence(state)
         if state.get('next_retry'):
             text += ' · 下次重试：' + display_time(state['next_retry'])
-        attempts = state.get('attempts', [])
+        attempts = state.get('attempts')
+        attempts = [item for item in attempts[:20] if isinstance(item, dict)] if isinstance(attempts, list) else []
         if attempts:
             text += '\n' + '；'.join(
-                f"{a['channel']} / {a['route']}："
-                + (f"HTTP {a['http_status']}" if a.get('http_status') else NETWORK_ERRORS.get(a.get('error_code'), a.get('result', '')))
+                f"{a.get('channel', '未知通道')} / {a.get('route', '未知路径')}："
+                + (f"HTTP {a['http_status']}" if type(a.get('http_status')) is int
+                   else NETWORK_ERRORS.get(str(a.get('error_code', '')), str(a.get('result') or '未记录')))
                 for a in attempts
             )
         app.public_source_description.set(text)
@@ -516,11 +549,11 @@ class SourcesPage:
 
         pools = update_catalog(app.paths, change)
         app.custom_pools = pools
-        app.fill_public_sources()
+        self.reveal_custom_source(repository['name'])
         message = (
-            '已加入 NodeHarbor 节点池，默认停用。选择订阅文件后，请到列表手动启用。'
+            '已定位新来源，默认停用。选好订阅文件后，点击前方勾选框或双击该行即可启用。'
             if added[0]
-            else '该节点池已在列表中；新增文件后会停用，请检查文件并手动启用。'
+            else '已定位该来源。新增文件后会停用，可点击勾选框或双击该行启用。'
         )
         app.state_text.set(message)
         return message
@@ -540,10 +573,12 @@ class SourcesPage:
                 options.update(node_pools=pools, public_sources=[])
             return user_pools(options)
 
+        existing = {pool['name'].casefold() for pool in app.custom_pools}
         app.custom_pools = update_catalog(app.paths, change)
         app.extra_public_sources_text.delete('1.0', 'end')
-        app.fill_public_sources()
-        app.state_text.set('订阅文件已记住；新加入的节点池默认停用，请手动启用。')
+        names = [repository_of(url) for url in urls]
+        self.reveal_custom_source(next((name for name in names if name.casefold() not in existing), names[0]))
+        app.state_text.set('已定位添加的来源。新来源默认停用，点击前方勾选框或双击该行即可启用。')
 
     def selected_custom_pool(self):
         app = self.app
@@ -666,6 +701,9 @@ class SourcesPage:
 
     def _source_click(self, event):
         app = self.app
+        if self.skip_checkbox_release:
+            self.skip_checkbox_release = False
+            return
         if app.sources_tree.identify_region(event.x, event.y) != 'cell':
             return
         if app.sources_tree.identify_column(event.x) == '#1':
@@ -673,6 +711,20 @@ class SourcesPage:
             if row:
                 app.sources_tree.selection_set(row)
                 app.toggle_public_source()
+
+    def _source_double_click(self, event):
+        app = self.app
+        tree = app.sources_tree
+        row = tree.identify_row(event.y)
+        if not row or tree.identify_region(event.x, event.y) != 'cell':
+            return
+        if tree.identify_column(event.x) == '#1':
+            # The first release already handled the checkbox.
+            self.skip_checkbox_release = True
+        elif not app.busy:
+            tree.selection_set(row)
+            app.toggle_public_source()
+        return 'break'
 
     def _open_selected_repository(self):
         app = self.app

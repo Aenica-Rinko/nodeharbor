@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -18,6 +19,7 @@ ROOT_FILES = {
     'CONTRIBUTING.md', 'SECURITY.md', 'pyproject.toml', 'MANIFEST.in',
     'NodeHarbor.py', 'NodeHarbor.pyw', 'Start.cmd',
 }
+WEB_SUFFIXES = {'.html', '.css', '.js', '.svg'}
 PATTERNS = {
     'private-key': re.compile(rb'-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----'),
     'github-token': re.compile(rb'(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})'),
@@ -50,6 +52,8 @@ def allowed(name):
         return len(parts) == 2 and p.name.endswith(('.example.yaml', '.example.json'))
     if parts[0] == 'runtime':
         return name == 'runtime/README.md'
+    if parts[:3] == ('src', 'nodeharbor', 'web'):
+        return p.suffix in WEB_SUFFIXES
     if parts[:2] == ('src', 'nodeharbor') or parts[0] == 'tests':
         return p.suffix == '.py'
     if parts[0] == 'scripts':
@@ -64,20 +68,28 @@ def allowed(name):
 
 def public_files(root):
     # Walk only approved trees; never traverse private runtime/data/backup directories.
+    root = root.resolve()
     candidates = [root / name for name in ROOT_FILES]
     for directory in ('src/nodeharbor', 'tests', 'scripts', 'docs', '.github', 'config'):
         base = root / directory
-        if base.is_symlink():
+        if base.is_symlink() or base.resolve() != base:
             raise AuditError(f'{directory}: symbolic directory is not publishable')
         if base.exists():
-            candidates.extend(base.rglob('*'))
+            for folder, directories, names in os.walk(base, followlinks=False):
+                parent = Path(folder)
+                directories[:] = [] if directory == 'config' else [d for d in directories if d != '__pycache__']
+                for child in directories:
+                    path = parent / child
+                    if path.is_symlink() or path.resolve() != path:
+                        raise AuditError('A public source directory is redirected')
+                candidates.extend(parent / name for name in names)
     candidates.append(root / 'runtime/README.md')
     result = []
     for path in candidates:
         name = path.relative_to(root).as_posix()
         if not allowed(name):
             continue
-        if path.is_symlink() or any(parent.is_symlink() for parent in path.parents if parent != root):
+        if path.is_symlink() or path.resolve() != path:
             raise AuditError(f'{name}: symbolic path is not publishable')
         if path.is_file():
             result.append(path)
@@ -120,6 +132,7 @@ def scan(name, data, values):
 
 
 def audit(root):
+    root = root.resolve()
     files = public_files(root)
     values = private_values(root)
     for path in files:
@@ -141,9 +154,13 @@ def audit(root):
 
 
 def prepare(root):
+    root = root.resolve()
     files = audit(root)
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-    target = root / '.release' / f'nodeharbor-{stamp}-{uuid.uuid4().hex[:8]}'
+    output = root / '.release'
+    if output.is_symlink() or output.resolve() != output.absolute():
+        raise AuditError('The release directory is redirected')
+    target = output / f'nodeharbor-{stamp}-{uuid.uuid4().hex[:8]}'
     target.mkdir(parents=True, exist_ok=False)
     for source in files:
         dest = target / source.relative_to(root)
@@ -173,6 +190,8 @@ def check_artifacts(root, directory):
         valid = allowed(path) or metadata or path in {'PKG-INFO', 'setup.cfg'}
         if wheel and path.startswith('nodeharbor/') and p.suffix == '.py':
             valid = True
+        if wheel and p.parts[:2] == ('nodeharbor', 'web'):
+            valid = p.suffix in WEB_SUFFIXES and '__pycache__' not in p.parts
         if not valid:
             raise AuditError(f'{path}: unexpected package member')
         scan(path, data, values)

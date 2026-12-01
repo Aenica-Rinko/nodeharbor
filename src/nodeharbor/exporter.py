@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from .geo import get_country_from_name, COUNTRY_FLAG, COUNTRY_NAME
 from .nodes import normalize_nodes
 from .storage import AppError, atomic_write, write_json, write_yaml, file_lock
-from .export_locations import client_export_transaction
+from .export_locations import client_export_transaction, linked
 from .verifier import check_config
 from .tasks import TaskControl
 from .uri_export import b64, export_uris
@@ -71,7 +71,10 @@ def validate_references(config):
 
 
 def publish(paths, free, report, core=None, control=None, port=7890):
-    with file_lock(paths.exports / 'exports.lock'):
+    exports = paths.exports
+    if linked(exports) or exports.resolve() != exports:
+        raise AppError('导出目录不能指向其他位置。')
+    with file_lock(exports / 'exports.lock'):
         return _publish(paths, free, report, core, control, port)
 
 

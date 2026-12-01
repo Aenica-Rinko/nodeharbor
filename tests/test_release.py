@@ -1,6 +1,7 @@
 import importlib.util
 from pathlib import Path
 import subprocess
+import sys
 import zipfile
 
 import pytest
@@ -77,6 +78,26 @@ def test_staged_secret_cannot_hide_behind_clean_worktree(tmp_path):
     path.write_text('Clean working copy', encoding='utf-8')
     with pytest.raises(release.AuditError, match='github-token'):
         release.audit(tmp_path)
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason='Production build needs Python 3.11+')
+def test_build_refuses_runtime_dependency_below_security_floor(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'scripts/windows'))
+    import build_exe
+
+    put(tmp_path, 'pyproject.toml', """
+[build-system]
+requires = []
+[project]
+dependencies = ["certifi>=2026.10.18"]
+[project.optional-dependencies]
+windows = []
+""")
+    monkeypatch.setattr(build_exe.metadata, 'version', lambda _: '2026.7.22')
+    with pytest.raises(RuntimeError, match='certifi'):
+        build_exe.validate_build_dependencies(tmp_path)
+    monkeypatch.setattr(build_exe.metadata, 'version', lambda _: '2026.11.20')
+    build_exe.validate_build_dependencies(tmp_path)
 
 
 @pytest.mark.parametrize(('existing', 'locked_step'), [

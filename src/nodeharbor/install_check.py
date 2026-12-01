@@ -1,5 +1,6 @@
 """Installation diagnostics using only temporary fixtures and loopback networking."""
 import json
+from http.client import HTTPConnection
 from pathlib import Path
 import tempfile
 import threading
@@ -17,6 +18,42 @@ from .public_sources import GITHUB_POOLS
 def require(condition, message):
     # Bundles use optimized bytecode: assertions and their side effects disappear.
     if not condition: raise AssertionError(message)
+
+
+def check_webui(paths):
+    from .webui.server import start_server
+    from .webui.state import WebState
+
+    server = start_server(WebState(paths))
+    try:
+        def request(route, headers=None):
+            client = HTTPConnection('127.0.0.1', server.server_port, timeout=5)
+            client.request('GET', route, headers=headers or {})
+            return client, client.getresponse()
+
+        client, response = request('/')
+        require(response.status == 200 and b'id="content"' in response.read(), 'Packaged WebUI template')
+        require("script-src 'self'" in response.getheader('Content-Security-Policy', ''), 'WebUI CSP')
+        cookie = response.getheader('Set-Cookie', '')
+        require('HttpOnly' in cookie and 'SameSite=Strict' in cookie, 'WebUI session cookie')
+        client.close()
+
+        client, response = request('/js/app.js')
+        require(response.status == 200 and b'./store.js' in response.read(), 'Packaged ES modules')
+        client.close()
+        client, response = request('/api/state')
+        require(response.status == 403, 'Missing token')
+        client.close()
+        client, response = request('/api/state', {'X-NodeHarbor-Token': server.token})
+        require(response.status == 200 and json.loads(response.read())['version'], 'Authenticated WebUI state')
+        client.close()
+        client, response = request('/api/events', {'Cookie': cookie.split(';', 1)[0]})
+        require(response.status == 200 and response.readline().startswith(b'id: ')
+                and response.readline() == b'event: snapshot\n', 'Authenticated WebUI events')
+        response.close()
+        client.close()
+    finally:
+        server.close()
 
 
 def check_installation(report_file):
@@ -86,6 +123,8 @@ def check_installation(report_file):
             require(app.progress_panel.winfo_exists() and app.progress_bar['maximum'] == 5, 'Task detail progress')
             require(not callbacks, 'Progress callback failed')
             result['checks'].append('client core selection and visual task progress')
+            check_webui(paths)
+            result['checks'].append('WebUI static assets, CSP, session token and event stream')
 
             started = threading.Event()
             stopped = threading.Event()

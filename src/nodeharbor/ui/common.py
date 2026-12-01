@@ -26,6 +26,17 @@ DOWNLOADS = {
 }
 
 
+def trace_while_mounted(widget, variable, callback):
+    """Remove a Tcl variable callback while its owner is being destroyed on the UI thread."""
+    handle = variable.trace_add('write', callback)
+
+    def detach(event):
+        if event.widget is widget:
+            variable.trace_remove('write', handle)
+
+    widget.bind('<Destroy>', detach, add='+')
+
+
 def input_actions(parent, variable, make_button, actions, width=20):
     """Keep actions intact; move them below the input when horizontal space is scarce."""
     row = tk.Frame(parent, bg=parent.cget('bg'))

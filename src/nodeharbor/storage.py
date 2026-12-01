@@ -62,16 +62,22 @@ class Paths:
             p.mkdir(parents=True, exist_ok=True)
 
     def current(self):
-        pointer = read_json(self.exports / "current.json", {})
+        exports = self.exports
+        if exports.is_symlink() or exports.resolve() != exports:
+            raise AppError('导出目录不能指向其他位置。')
+        pointer_file = exports / "current.json"
+        if pointer_file.is_symlink():
+            raise AppError('当前导出记录不能指向其他位置。')
+        pointer = read_json(pointer_file, {})
         if not isinstance(pointer, dict): raise AppError('当前导出指针格式错误，请重新获取或生成导出。')
         name = pointer.get("generation", "")
         if not isinstance(name, str) or not name or Path(name).name != name or name in (".", ".."):
             raise AppError("尚无可用导出，请先更新节点。")
-        folder = self.exports / name
+        folder = exports / name
         if not folder.is_dir():
             raise AppError("导出版本不存在，请重新生成。")
         if (folder.is_symlink() or getattr(folder, 'is_junction', lambda: False)()
-                or folder.resolve().parent != self.exports.resolve()):
+                or folder.resolve().parent != exports):
             raise AppError('当前导出目录不能指向其他位置，请重新生成。')
         return folder
 
@@ -86,7 +92,8 @@ def export_root(root, directory):
     if base == root / 'data/exports': return base
     protected = [root / name for name in ('config', 'logs', 'runtime', 'src', 'tests', 'scripts', '.release',
                                          'dist', 'backups', '.git', '.github', '_internal')]
-    if base == root or any(base == p or base.is_relative_to(p) for p in protected) or base.is_relative_to(root / 'data'):
+    protected = {*protected, *(p.resolve() for p in protected), root / 'data', (root / 'data').resolve()}
+    if base == root or any(base.is_relative_to(p) for p in protected):
         raise AppError('导出目录不能覆盖配置、运行数据、源码或构建目录。')
     if base.exists() and not base.is_dir(): raise AppError('导出位置已存在同名文件，请选择文件夹。')
     return base
@@ -98,7 +105,7 @@ def read_yaml(path, default=None):
             return yaml.safe_load(f)
     except FileNotFoundError:
         return default
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, RecursionError) as exc:
         raise AppError(f"配置格式错误：{Path(path).name}") from exc
     except (OSError, UnicodeError):
         raise AppError(f'无法读取配置文件：{Path(path).name}，请检查编码或权限。') from None
@@ -109,7 +116,7 @@ def read_json(path, default=None):
         return json.loads(Path(path).read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return default
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise AppError(f"JSON 格式错误：{Path(path).name}") from exc
     except OSError:
         raise AppError(f'无法读取 JSON 文件：{Path(path).name}，请检查权限。') from None
@@ -148,6 +155,8 @@ def app_lock(paths):
 @contextmanager
 def file_lock(path):
     path = Path(path)
+    if path.is_symlink():
+        raise AppError('锁文件不能指向其他位置。')
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as f:
         f.seek(0, 2)

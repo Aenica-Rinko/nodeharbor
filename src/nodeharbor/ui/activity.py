@@ -5,7 +5,7 @@ import queue
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from ..diagnostic_report import export_report
+from ..diagnostic_report import error_category, export_report
 from ..pipeline import execute
 from ..progress import STAGES, TASKS, TaskProgress
 from ..source_plan import summary_text
@@ -100,6 +100,7 @@ class ActivityView:
         app = self.app
         if app.busy:
             return
+        app.set_task_notice(None)
         app.busy = True
         app.task_progress = TaskProgress(action)
         if action != 'diagnostics':
@@ -124,6 +125,7 @@ class ActivityView:
         except (AppError, RuntimeError):
             app.busy = False
             app.task_progress.finish('failed', '后台任务未能启动，请重试。')
+            app.set_task_notice(('err', '后台任务未能启动。', (('查看任务详情', lambda: app.show('logs')),)))
             app.cancel_button.config(state='disabled')
             app.set_task_actions(False)
             app.render_task_progress()
@@ -136,7 +138,9 @@ class ActivityView:
         outer, inner = app.card(app.main, padx=18, pady=14, beam=True, border=t['border_strong'])
         app.progress_panel = outer
         options = {'fill': 'x', 'pady': (0, 14)}
-        if len(existing) > 2:
+        if app.task_notice_frame is not None:
+            options['after'] = app.task_notice_frame
+        elif len(existing) > 2:
             options['before'] = existing[2]
         app.progress_panel.pack(**options)
 
@@ -207,6 +211,7 @@ class ActivityView:
         if not model:
             return
         t = app.theme
+        app.highlight_task_details(model.status == 'running')
         if hasattr(app, 'status_dot'):
             dot_color = {
                 'running': t['info_fg'],
@@ -218,6 +223,10 @@ class ActivityView:
 
         current = model.steps.get(model.stage, {})
         done, total = current.get('completed', 0), current.get('total', 0)
+        brief = STAGES.get(model.stage, '准备中') + (f' {done}/{total}' if total else '')
+        if model.stage == 'protocol':
+            brief += f" · 通过 {model.counters['passed']}"
+        cancelling = app.busy and app.control and app.control.event.is_set()
         if model.status == 'running' and not total:
             if not app.footer_progress_running:
                 app.footer_progress.configure(mode='indeterminate')
@@ -233,13 +242,11 @@ class ActivityView:
                 value=min(done, total) if total else int(model.status == 'success'),
             )
         if model.status == 'running':
-            brief = TASKS.get(model.action, model.action) + ' · ' + STAGES.get(model.stage, '')
-            cancelling = app.busy and app.control and app.control.event.is_set()
-            app.state_text.set(('正在取消 · ' if cancelling else '') + brief + (f' {done}/{total}' if total else '') + f' · {model.elapsed}s')
+            app.state_text.set(('正在取消 · ' if cancelling else '') + brief + f' · {model.elapsed // 60:02}:{model.elapsed % 60:02}')
+        app._fit_footer_progress()
         if not app.progress_panel or not app.progress_panel.winfo_exists():
             return
         state = {'running': '进行中', 'success': '完成', 'failed': '未完成', 'cancelled': '已取消'}[model.status]
-        cancelling = app.busy and app.control and app.control.event.is_set()
         if cancelling:
             state = '正在取消'
         app.progress_cancel_button.config(
@@ -270,12 +277,7 @@ class ActivityView:
                 app.progress_bar.stop()
                 app.progress_bar_running = False
             app.progress_bar.configure(mode='determinate', maximum=1, value=1 if model.status == 'success' else 0)
-        brief = STAGES.get(model.stage, '准备中') + (f' {done}/{total}' if total else '')
-        if model.stage == 'protocol':
-            brief += f" · 通过 {model.counters['passed']}"
         app.progress_detail.set(brief if model.status == 'running' else model.message)
-        if model.status == 'running':
-            app.state_text.set(('正在取消 · ' if cancelling else '') + brief + f' · 已用时 {model.elapsed // 60:02}:{model.elapsed % 60:02}')
         if model.status == 'failed' and model.action in {'acquire', 'refresh', 'refresh-github', 'test-sources', 'verify-library', 'check-core'}:
             if not app.progress_recovery.winfo_manager():
                 app.progress_recovery.pack(fill='x', pady=(10, 0))
@@ -331,6 +333,40 @@ class ActivityView:
             app.cancel_button.config(state='disabled')
             app.state_text.set('正在取消任务并回收进程…')
 
+    @staticmethod
+    def _failure_notice_text(prefix: str, reason: str, advice: str) -> str:
+        detail = {
+            'rate_limit': '请求频率受限', 'network': '网络连接失败', 'timeout': '操作超时',
+            'core': '核心未通过验证', 'format': '响应或配置格式无效', 'permission': '访问被拒绝',
+        }.get(error_category(reason), '详细原因见任务详情')
+        return f'{prefix}：{detail}。{advice}'
+
+    def completion_notice(self, kind, snapshot):
+        app = self.app
+        model = app.task_progress
+        if kind == 'done' and model.action in {'acquire', 'verify-library'}:
+            count = snapshot.get('library_count', 0)
+            if count and snapshot.get('export_pending'):
+                return ('ok', f'已更新 {count} 个可用节点。生成客户端文件后即可导入。',
+                        (('前往订阅导出 →', lambda: app.show('subscriptions')),))
+        if kind != 'error':
+            return None
+        if model.action == 'check-core' or (model.stage == 'core' and model.steps['core'].get('total')
+                                            and not model.steps['core'].get('completed')):
+            return ('err', self._failure_notice_text('检测核心未通过检查', model.message, '请核对所选客户端与核心文件。'),
+                    (('前往设置检查核心', lambda: app.show('settings')),))
+        if model.stage in {'download', 'search'}:
+            return ('err', self._failure_notice_text('来源访问未完成', model.message, '可以重试失败来源或查看下载代理。'),
+                    (('重试失败来源', app.retry_failed_sources),
+                     ('检查下载代理', self.show_download_proxy)))
+        return ('err', self._failure_notice_text('任务未完成', model.message, '请查看任务详情中的最近阶段和错误信息。'),
+                (('查看任务详情', lambda: app.show('logs')),))
+
+    def show_download_proxy(self):
+        app = self.app
+        app.show('settings')
+        app.controller('settings').focus_download_proxy()
+
     def poll(self):
         app = self.app
         sources_changed = False
@@ -356,10 +392,12 @@ class ActivityView:
                         messagebox.showinfo('脱敏诊断报告已保存', f'{message}\n\n报告未上传，可自行查看后分享。', parent=app.root)
                 elif kind == 'log' and app.page == 'logs':
                     app.state_text.set(message)
-                    app.log_widget.config(state='normal')
-                    app.log_widget.insert('end', message + '\n')
-                    app.log_widget.see('end')
-                    app.log_widget.config(state='disabled')
+                    widget = getattr(app, 'log_widget', None)
+                    if widget is not None and widget.winfo_exists():
+                        widget.config(state='normal')
+                        widget.insert('end', message + '\n')
+                        widget.see('end')
+                        widget.config(state='disabled')
                 elif kind in {'done', 'error', 'cancelled'}:
                     app.task_progress.finish({'done': 'success', 'error': 'failed', 'cancelled': 'cancelled'}[kind], message)
                     app.state_text.set(message)
@@ -371,6 +409,10 @@ class ActivityView:
                     if app.closing:
                         app.close()
                         return
+                    snapshot = app.refresh_export_pending()
+                    if app.task_progress.action == 'check-core':
+                        app.controller('settings').finish_core_check(kind == 'done')
+                    app.set_task_notice(self.completion_notice(kind, snapshot))
                     if app.refresh_after_task:
                         app.show(app.page)
                     else:

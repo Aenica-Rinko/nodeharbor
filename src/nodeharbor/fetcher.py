@@ -12,7 +12,7 @@ from urllib3.util.retry import Retry
 
 from .nodes import normalize_nodes, parse_subscription, identity
 from .public_sources import GITHUB_POOLS, public_fallbacks, selected_pools, source_urls
-from .download_network import primary_proxies, local_proxy_candidates, proxy_label, error_code, DownloadFailed
+from .download_network import is_loopback_url, primary_proxies, local_proxy_candidates, proxy_label, error_code, DownloadFailed
 from .storage import AppError, write_json, file_lock
 from .tasks import Cancelled, TaskControl, network_job, parallel_map, NetworkFailure, DeadlineExceeded, NetworkPool
 from .source_plan import source_key, priority, read_mapping, fair_candidates, nonnegative
@@ -99,7 +99,7 @@ def download_with_report(url, options):
     if cached and not options.get('_force') and 0 <= time.time() - cached['saved_at'] < options.get('cache_minutes', 10) * 60:
         return cached_result(cached)
     routes = [primary_proxies(url, options)]
-    if public and options.get('auto_local_proxy', True) and not options.get('proxy'):
+    if public and not is_loopback_url(url) and options.get('auto_local_proxy', True) and not options.get('proxy'):
         for proxy in local_proxy_candidates():
             route = {'http': proxy, 'https': proxy}
             if route not in routes: routes.append(route)
@@ -158,7 +158,7 @@ def download_single(url, options, retries=None, proxies=None):
         session.mount("https://", HTTPAdapter(max_retries=retry))
         session.mount("http://", HTTPAdapter(max_retries=retry))
         # Honor download proxies without enabling .netrc credentials via trust_env.
-        session.proxies = primary_proxies(url, options) if proxies is None else proxies
+        session.proxies = primary_proxies(url, options) if proxies is None or is_loopback_url(url) else proxies
         headers = {"User-Agent": f"clash.meta NodeHarbor/{__version__}"}
         cached = options.get('_conditional', {})
         if cached.get('etag'): headers['If-None-Match'] = cached['etag']

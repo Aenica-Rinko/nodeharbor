@@ -4,7 +4,9 @@ from copy import deepcopy
 from pathlib import Path
 import re
 import shutil
+import tempfile
 
+from .client_exports import report_section
 from .storage import AppError, app_lock, atomic_write, export_root, file_lock, read_json, read_yaml, write_json, write_yaml
 
 CLIENT_FOLDERS = {'Mihomo': 'Mihomo', 'Clash-Verge-Rev': 'clash-verge-Rev', 'v2rayN': 'v2rayN'}
@@ -13,11 +15,13 @@ HISTORY_FILES = {'free.yaml', 'free.mihomo.yaml', 'free-nodes.yaml', 'free.v2ray
 
 
 def free_report(report):
+    if not isinstance(report, dict):
+        raise AppError('历史导出记录格式无效，原导出保持不变。')
     report = dict(report)
     report.pop('self_verification', None)
     report['scope'] = 'free'
-    report['counts'] = {'free': report.get('counts', {}).get('free', 0)}
-    uri = report.get('v2rayn', {}).get('free')
+    report['counts'] = {'free': report_section(report, 'counts').get('free', 0)}
+    uri = report_section(report, 'v2rayn').get('free')
     report['v2rayn'] = {'free': uri} if uri is not None else {}
     return report
 
@@ -44,15 +48,19 @@ def complete_legacy_formats(folder):
     report = free_report(original)
     uri_report = dict(report.get('v2rayn', {}))
     changed = report != original
+    def legacy_nodes():
+        data = read_yaml(folder / 'free-nodes.yaml', {})
+        if not isinstance(data, dict) or not isinstance(data.get('proxies'), list):
+            raise AppError('历史节点文件格式无效，原导出保持不变。')
+        return data['proxies']
+
     if not (folder / 'free.mihomo.yaml').is_file():
         from .exporter import make_config
-        nodes = read_yaml(folder / 'free-nodes.yaml', {}).get('proxies', [])
-        write_yaml(folder / 'free.mihomo.yaml', make_config(nodes, standalone=True))
+        write_yaml(folder / 'free.mihomo.yaml', make_config(legacy_nodes(), standalone=True))
     for kind in ('free',):
         raw, encoded = folder / (kind + '.v2ray.txt'), folder / (kind + '.v2ray.base64.txt')
         if not raw.is_file() or not encoded.is_file() or kind not in uri_report:
-            nodes = read_yaml(folder / (kind + '-nodes.yaml'), {}).get('proxies', [])
-            text, uri_report[kind] = export_uris(nodes)
+            text, uri_report[kind] = export_uris(legacy_nodes())
             if not raw.exists(): atomic_write(raw, text)
             if not encoded.exists(): atomic_write(encoded, b64(text))
             changed = True
@@ -115,12 +123,18 @@ def relocate_exports(paths, directory, settings=None, expected=None):
     destination = export_root(paths.root, directory)
     source = paths.exports
     target = destination if destination == paths.data / 'exports' else destination / '.history'
-    if linked(destination) or linked(target): raise AppError('导出目录不能是符号链接或目录联接。')
+    if any(linked(folder) or folder.resolve() != folder for folder in (source, destination, target)):
+        raise AppError('导出目录不能是符号链接或目录联接。')
     with app_lock(paths), ExitStack() as locks:
         if expected is not None and load_settings(paths) != expected:
             raise AppError('配置已被另一项操作修改，请重新打开设置后再保存。')
-        for lock in sorted({source.resolve() / 'exports.lock', target.resolve() / 'exports.lock'}, key=str):
+        for lock in sorted({source / 'exports.lock', target / 'exports.lock'}, key=str):
             locks.enter_context(file_lock(lock))
+        if any(linked(folder / 'current.json') for folder in (source, target)):
+            raise AppError('当前导出记录不能指向其他位置。')
+        pointer = read_json(source / 'current.json', {})
+        if not isinstance(pointer, dict):
+            raise AppError('当前导出记录格式无效，原设置保持不变。')
         copied = 0
         if source.resolve() != target.resolve() and source.is_dir():
             for folder in source.iterdir():
@@ -128,18 +142,24 @@ def relocate_exports(paths, directory, settings=None, expected=None):
                 if not folder.is_dir() or linked(folder) or any(linked(p) for p in folder.rglob('*')):
                     raise AppError('历史导出包含链接，迁移已停止，原数据保持不变。')
                 new = target / folder.name
+                if linked(new):
+                    raise AppError('目标历史导出目录无效。')
                 if new.exists():
-                    if linked(new) or not new.is_dir() or any(linked(p) for p in new.rglob('*')):
+                    if not new.is_dir() or any(linked(p) for p in new.rglob('*')):
                         raise AppError('目标历史导出目录无效。')
                     if not copied_history_matches(folder, new):
                         raise AppError('目标存在内容不同的同名历史导出，原数据保持不变。')
+                    complete_legacy_formats(new)
                 else:
-                    new.mkdir()
-                    for name in HISTORY_FILES:
-                        if (folder / name).is_file(): shutil.copyfile(folder / name, new / name)
+                    with tempfile.TemporaryDirectory(prefix='.relocate-', dir=target) as temporary:
+                        staged = Path(temporary) / folder.name
+                        staged.mkdir()
+                        for name in HISTORY_FILES:
+                            if (folder / name).is_file():
+                                shutil.copyfile(folder / name, staged / name)
+                        complete_legacy_formats(staged)
+                        staged.rename(new)
                     copied += 1
-                complete_legacy_formats(new)
-        pointer = read_json(source / 'current.json', {})
         name = pointer.get('generation')
         if name:
             if not isinstance(name, str) or not GENERATION.fullmatch(name) or not (target / name).is_dir():

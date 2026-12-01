@@ -1,0 +1,90 @@
+:root {
+  color-scheme: light dark;
+  font-family: "Segoe UI Variable Text", "Microsoft YaHei UI", system-ui, sans-serif;
+  --mono: "Cascadia Code", Consolas, monospace;
+  --radius: 12px;
+  --control: 8px;
+  --pill: 999px;
+  --rail: 194px;
+  --dock: 60px;
+  --ease: 160ms ease-out;
+  --bg: #F3F5F8;
+  --glow: #dceaf6;
+  --panel: #FFFFFF;
+  --recess: #eef1f6;
+  --text: #17212d;
+  --muted: #506274;
+  --line: #d7dfe8;
+  --accent: #0067C0;
+  --on-accent: #ffffff;
+  --ok: #147248;
+  --warn: #925708;
+  --danger: #af3341;
+  --shadow: 0 2px 6px #2039570c, 0 15px 45px #20395708;
+}
+
+:root[data-theme="graphite"], :root[data-theme="ocean"] {
+  --bg: #1C1E22;
+  --glow: #243746;
+  --panel: #25282E;
+  --recess: #1d2228;
+  --text: #f2f5f8;
+  --muted: #b4bdca;
+  --line: #424a54;
+  --accent: #60CDFF;
+  --on-accent: #13232e;
+  --ok: #73d4a8;
+  --warn: #ffca76;
+  --danger: #ffa0a6;
+  --shadow: 0 2px 6px #0002, 0 15px 45px #0001;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] {
+    --bg: #1C1E22;
+    --glow: #243746;
+    --panel: #25282E;
+    --recess: #1d2228;
+    --text: #f2f5f8;
+    --muted: #b4bdca;
+    --line: #424a54;
+    --accent: #60CDFF;
+    --on-accent: #13232e;
+    --ok: #73d4a8;
+    --warn: #ffca76;
+    --danger: #ffa0a6;
+    --shadow: 0 2px 6px #0002, 0 15px 45px #0001;
+  }
+}
+
+:root[data-theme="ocean"] {
+  --bg: #111927;
+  --glow: #1a3552;
+  --panel: #182334;
+  --recess: #132032;
+  --line: #364961;
+  --accent: #38BDF8;
+}
+
+:root[data-theme="sage"] {
+  --bg: #EEF4F0;
+  --glow: #deebe1;
+  --panel: #F9FCFA;
+  --recess: #e6eee8;
+  --line: #cbdcd1;
+  --text: #172b23;
+  --muted: #485f54;
+  --accent: #1E7F5C;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) { color-scheme: dark; }
+:root:has(> head > meta[name="color-scheme"][content="light"]) { color-scheme: light; }
+:root[data-theme="graphite"], :root[data-theme="ocean"] { color-scheme: dark; }
+:root[data-theme="paper"], :root[data-theme="sage"] { color-scheme: light; }
+
+:root {
+  accent-color: var(--accent);
+  scrollbar-color: var(--line) transparent;
+  background: var(--bg);
+  color: var(--text);
+}

@@ -1,13 +1,15 @@
 """Tk application shell: navigation, theme system, shared widgets, and page coordination."""
 from __future__ import annotations
 
+import os
 import queue
 import tkinter as tk
 from tkinter import messagebox, ttk
 
 from . import __version__
-from .config import load_settings, validate_settings
+from .config import LEGACY_THEMES, UI_THEMES, load_settings, validate_settings
 from .initialize import initialize
+from .pipeline import status
 from .storage import AppError, Paths, app_lock, write_yaml
 from .task_runner import TaskRunner
 from .ui.activity import ActivityView
@@ -22,6 +24,7 @@ from .ui.theme import (
     apply_window_chrome,
     configure_styles,
     get_theme,
+    legacy_theme,
     make_badge,
     make_card,
     style_button,
@@ -51,8 +54,13 @@ class Desktop:
 
     def __init__(self, root: tk.Tk, paths: Paths):
         self.root, self.paths = root, paths
-        paths.ensure()
-        initialize(paths)
+        initialization_error = None
+        try:
+            initialize(paths)
+        except AppError as error:
+            initialization_error = str(error)
+        except OSError:
+            initialization_error = '无法初始化本机数据，请检查数据目录权限。'
         self.events = queue.Queue()
         self.runner = TaskRunner(self.events)
         self.busy = False
@@ -61,14 +69,22 @@ class Desktop:
         self.server = None
         self.actions = []
         self.page = 'overview'
-        self.export_client = 'Clash-Verge-Rev'
+        try:
+            self.export_client = load_settings(paths)['verification']['core_client']
+        except (AppError, OSError):
+            self.export_client = 'Clash-Verge-Rev'
         self.log_lines = []
         self.task_progress = None
         self.progress_panel = None
         self.search_dialog = None
+        self.button_feedbacks = {}
+        self.task_notice = None
+        self.task_notice_frame = None
+        self.export_pending = False
         self._controllers: dict[str, object] = {}
 
-        self.theme_name = self._initial_theme()
+        self.theme_preference = self._initial_theme()
+        self.theme_name = legacy_theme(self.theme_preference)
         self.theme = get_theme(self.theme_name)
 
         root.title('NodeHarbor · 节点港')
@@ -200,12 +216,13 @@ class Desktop:
         self.cancel_button.configure(padx=12, pady=5)
         self.cancel_button.pack(side='right', padx=(4, 12), pady=5)
         self.footer_detail_button = self.button(self.footer, '任务详情', lambda: self.show('logs'), variant='ghost')
+        self.footer_detail_active = False
         self.footer_detail_button.configure(padx=10, pady=5, font=('Microsoft YaHei UI', 9))
         self.footer_detail_button.pack(side='right', padx=4, pady=5)
         self.footer_progress = ttk.Progressbar(
             self.footer,
             style='NodeHarbor.Horizontal.TProgressbar',
-            length=round(120 * self.scale),
+            length=round(156 * self.scale),
         )
         self.footer_progress.pack(side='right', padx=10, pady=5)
         self.footer_progress_running = False
@@ -228,9 +245,13 @@ class Desktop:
             font=('Microsoft YaHei UI', 9),
         )
         self.status_label.pack(side='left', fill='x', expand=True)
+        self.footer.bind('<Configure>', self._fit_footer_progress)
 
         self.root.protocol('WM_DELETE_WINDOW', self.close)
         self.show('overview')
+        if initialization_error:
+            self.set_task_notice(('err', initialization_error,
+                                  (('打开配置文件夹', lambda: open_path(self.paths.config)),)))
         self.poll_id = root.after(100, self.poll)
 
     def _initial_theme(self) -> str:
@@ -262,9 +283,12 @@ class Desktop:
         t = self.theme
         bg = t['nav_hover_bg'] if entering else t['sidebar']
         fg = t['ink'] if entering else t['muted']
+        pending = key == 'subscriptions' and self.export_pending
+        if pending:
+            fg = t['warn_fg']
         self.nav[key].configure(bg=bg, fg=fg)
         self.nav_rows[key].configure(bg=bg)
-        self.nav_bars[key].configure(bg=bg)
+        self.nav_bars[key].configure(bg=t['warn_border'] if pending else bg)
 
     def _apply_shell_theme(self):
         t = self.theme
@@ -290,15 +314,16 @@ class Desktop:
         self.status_label.configure(bg=t['footer_bg'], fg=t['muted'])
         style_button(self.cancel_button, t, 'ghost')
         self.cancel_button.configure(padx=12, pady=5)
-        style_button(self.footer_detail_button, t, 'ghost')
-        self.footer_detail_button.configure(padx=10, pady=5)
+        self.highlight_task_details(self.busy, force=True)
 
     def set_theme(self, name: str, persist: bool = True):
-        if name not in ('obsidian', 'daylight'):
+        name = LEGACY_THEMES.get(name, name)
+        if name not in UI_THEMES:
             return
         draft = self.controller('settings').capture_draft() if self.page == 'settings' else None
         scroll_position = self.canvas.yview()[0]
-        self.theme_name = name
+        self.theme_preference = name
+        self.theme_name = legacy_theme(name)
         self.theme = get_theme(name)
         if persist and not self.busy:
             try:
@@ -371,6 +396,97 @@ class Desktop:
                 button.config(state='disabled')
         return button
 
+    def _relayout_flow(self, parent):
+        relayout = getattr(parent, '_flow_relayout', None)
+        if callable(relayout) and parent.winfo_exists():
+            relayout()
+
+    def button_feedback(self, button, text, duration=1500):
+        if button is None or not button.winfo_exists():
+            return
+        if button in self.button_feedbacks:
+            timer, original = self.button_feedbacks.pop(button)
+            self.root.after_cancel(timer)
+        else:
+            original = button.cget('text')
+        if not getattr(button, '_feedback_bound', False):
+            button.bind('<Destroy>', lambda event: self._cancel_button_feedback(event.widget), add='+')
+            button._feedback_bound = True
+
+        def restore():
+            self.button_feedbacks.pop(button, None)
+            if button.winfo_exists():
+                button.configure(text=original)
+                self._relayout_flow(button.master)
+
+        button.configure(text=text)
+        self._relayout_flow(button.master)
+        self.button_feedbacks[button] = (self.root.after(duration, restore), original)
+
+    def _cancel_button_feedback(self, button, restore=False):
+        feedback = self.button_feedbacks.pop(button, None)
+        if feedback:
+            timer, original = feedback
+            self.root.after_cancel(timer)
+            if restore and button.winfo_exists():
+                button.configure(text=original)
+                self._relayout_flow(button.master)
+
+    def _fit_footer_progress(self, event=None):
+        width = event.width if event is not None else self.footer.winfo_width()
+        required = sum(widget.winfo_reqwidth() for widget in (
+            self.status_dot, self.status_label, self.footer_detail_button, self.cancel_button,
+        ))
+        # Reserve the controls' horizontal packing gaps and leave room for the task numbers.
+        length = max(65, min(round(156 * self.scale), width // 6, width - required - 64))
+        if int(self.footer_progress.cget('length')) != length:
+            self.footer_progress.configure(length=length)
+
+    def highlight_task_details(self, active, *, force=False):
+        if active == self.footer_detail_active and not force:
+            return
+        self.footer_detail_active = active
+        button = self.footer_detail_button
+        style_button(button, self.theme, 'primary' if active else 'ghost')
+        button.configure(padx=10, pady=5)
+
+    def refresh_export_pending(self, snapshot=None):
+        if snapshot is None:
+            try:
+                snapshot = status(self.paths)
+            except (AppError, OSError):
+                snapshot = {}
+        self.export_pending = bool(snapshot.get('export_pending'))
+        self.nav['subscriptions'].configure(text='⇪  订阅导出' + (' ●' if self.export_pending else ''))
+        self._update_nav_selection(self.page)
+        return snapshot
+
+    def set_task_notice(self, notice):
+        self.task_notice = notice
+        self._render_task_notice()
+
+    def _render_task_notice(self):
+        if self.task_notice_frame is not None and self.task_notice_frame.winfo_exists():
+            self.task_notice_frame.destroy()
+        self.task_notice_frame = None
+        if self.task_notice is not None:
+            tone, message, actions = self.task_notice
+            outer, panel = self.card(self.main, padx=14, pady=9, bg=self.theme[f'{tone}_bg'],
+                                     border=self.theme[f'{tone}_border'])
+            self.task_notice_frame = outer
+            outer.pack(after=self.page_subtitle, fill='x', pady=(0, 10))
+            self.label(panel, message, size=9, color=self.theme[f'{tone}_fg'],
+                       bold=True, wraplength=700, justify='left').pack(anchor='w')
+            row = tk.Frame(panel, bg=panel.cget('bg'))
+            row.pack(fill='x', pady=(4, 0))
+            for index, (title, action) in enumerate(actions):
+                self.button(row, title, action, primary=(index == 0)).pack(side='left', padx=(0, 6))
+            self.button(row, '关闭提示', lambda: self.set_task_notice(None), variant='ghost').pack(side='left')
+            self.flow(row)
+        if self.canvas.winfo_width() > 1:
+            self.main.update_idletasks()
+            self.resize_content()
+
     def flow(self, parent):
         """Wrap an action row when text scaling or a narrow window needs it."""
         children = parent.winfo_children()
@@ -379,11 +495,14 @@ class Desktop:
         parent.pack_configure(fill='x')
         parent.pack_propagate(False)
 
-        def layout(event):
+        def layout(event=None):
+            available = event.width if event is not None else parent.winfo_width()
+            if available <= 1:
+                return
             x, y, height = 0, 0, 0
             for child in children:
-                width = min(child.winfo_reqwidth(), max(event.width, 1))
-                if x and x + width > event.width:
+                width = min(child.winfo_reqwidth(), max(available, 1))
+                if x and x + width > available:
                     x = 0
                     y += height + 6
                     height = 0
@@ -394,6 +513,7 @@ class Desktop:
             if parent.winfo_reqheight() != requested:
                 parent.configure(height=requested)
 
+        parent._flow_relayout = layout
         parent.bind('<Configure>', layout)
 
     def card_grid(self, parent, cards, minimum=240):
@@ -429,6 +549,9 @@ class Desktop:
             bg = t['nav_active_bg'] if active else t['sidebar']
             fg = t['nav_active_fg'] if active else t['muted']
             bar_color = t['nav_indicator'] if active else t['sidebar']
+            if key == 'subscriptions' and self.export_pending:
+                fg = t['warn_fg']
+                bar_color = t['warn_border']
             self.nav_rows[key].configure(bg=bg)
             self.nav_bars[key].configure(bg=bar_color)
             button.configure(
@@ -440,11 +563,13 @@ class Desktop:
             )
 
     def show(self, page: str, *, settings_draft=None):
+        for button in tuple(self.button_feedbacks):
+            self._cancel_button_feedback(button, restore=True)
         self.page = page
         self.actions = []
         for child in self.main.winfo_children():
             child.destroy()
-        self._update_nav_selection(page)
+        self.refresh_export_pending()
 
         t = self.theme
         title, subtitle = PAGE_META[page]
@@ -453,7 +578,9 @@ class Desktop:
         self.header_actions = tk.Frame(header, bg=t['bg'])
         self.header_actions.pack(side='right', anchor='e')
         self.label(header, title, 18, bold=True).pack(side='left', anchor='w')
-        self.label(self.main, subtitle, size=9, color=t['muted'], wraplength=880, justify='left').pack(anchor='w', pady=(0, 14))
+        self.page_subtitle = self.label(self.main, subtitle, size=9, color=t['muted'], wraplength=880, justify='left')
+        self.page_subtitle.pack(anchor='w', pady=(0, 14))
+        self._render_task_notice()
 
         self.progress_panel = None
         if self.task_progress and page == 'logs':
@@ -497,7 +624,8 @@ class Desktop:
         self.canvas.configure(scrollregion=self.canvas.bbox('all'))
 
     def scroll_content(self, event):
-        if event.widget.winfo_toplevel() == self.root and not isinstance(event.widget, (tk.Text, ttk.Treeview, ttk.Combobox)):
+        if (self.canvas.yview() != (0.0, 1.0) and event.widget.winfo_toplevel() == self.root
+                and not isinstance(event.widget, (tk.Text, ttk.Treeview, ttk.Combobox))):
             self.canvas.yview_scroll(int(-event.delta / 120), 'units')
 
     def copy(self, value):
@@ -506,6 +634,8 @@ class Desktop:
         self.state_text.set('地址已复制' + ('；请先启动本地服务' if not self.server and '127.0.0.1' in value else ''))
 
     def close(self):
+        for button in tuple(self.button_feedbacks):
+            self._cancel_button_feedback(button)
         if self.busy:
             self.closing = True
             self.cancel_task()
@@ -515,6 +645,7 @@ class Desktop:
             self.server.server_close()
         self.root.after_cancel(self.poll_id)
         self.root.destroy()
+        self._controllers.clear()
 
     # --- Explicit delegation facade preserving backwards-compatible Desktop API ---
     def show_overview(self): return self.controller('overview').render()
@@ -576,7 +707,32 @@ class Desktop:
     def poll(self): return self.controller('logs').poll()
 
 
-def main(paths=None):
+def main(paths=None, legacy_ui=False):
+    paths = paths or Paths.discover()
+    if os.name == 'nt' and not legacy_ui:
+        from .webui.host import TITLE, UNAVAILABLE, run_desktop, show_error
+        if run_desktop(paths):
+            return
+        show_error(TITLE, UNAVAILABLE)
     root = tk.Tk()
-    Desktop(root, paths or Paths.discover())
+    Desktop(root, paths)
     root.mainloop()
+
+
+def launch(argv=None):
+    import argparse
+    parser = argparse.ArgumentParser(prog='NodeHarbor')
+    parser.add_argument('--legacy-ui', action='store_true', help='使用 Tk 兼容界面')
+    parser.add_argument('--check-installation', metavar='REPORT', help='使用临时数据验收安装')
+    options = parser.parse_args(argv)
+    if options.check_installation is not None:
+        from .install_check import check_installation
+        return check_installation(options.check_installation)
+    try:
+        main(legacy_ui=options.legacy_ui)
+    except Exception as error:
+        from .webui.host import show_error
+        show_error('NodeHarbor 启动失败',
+                   f'{type(error).__name__}\n请完整解压发布包，或用 --legacy-ui 打开兼容界面。')
+        return 1
+    return 0

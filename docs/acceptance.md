@@ -109,3 +109,15 @@ CI 在全部测试平台运行客户端格式检查，在 Windows / Python 3.13 
 - 根目录 Windows EXE 同步升级为全量暂存备份与逆序回滚事务，并保留历史发行包与审计源码快照。
 
 验收覆盖：新增设置草稿与根目录回滚回归测试通过、发布隐私审计通过，以及 `1.3.0b4` 冻结程序 10 项独立安装验收通过。
+
+## Beta 5 发布候选验收
+
+本地候选标签为 `v1.3.0-beta.5`，源码包与 Windows 程序版本为 `1.3.0b5`。本轮包含 Beta 4 之后的桌面体验改动、异常恢复和隐私边界修复，以及 Windows 冻结包的信任证书更新。
+
+本地验收使用独立配置和虚构节点。检测核心采用从上游公开下载并校验 SHA-256 的 Mihomo v1.19.24 与 Xray v26.3.27。Mihomo、Clash-Verge-Rev 和 v2rayN 三种设置入口均通过实际核心身份检查并成功保存。Clash-Verge-Rev 与 v2rayN 的主程序使用临时占位文件，验证的是同一安装目录查找实际核心的流程。
+
+验收命令、最终测试计数、Windows 产物与校验值记录在源码树的 `docs/handoff-release-audit.md`。构建产物可按 [Windows EXE 验收步骤](releasing.md#windows-exe)独立复核。
+
+## 2.0 Alpha 1 本地 Fluent 桌面预览
+
+`2.0.0a1` 默认在 Windows 上使用 Edge WebView2，提供公开源、节点库、订阅导出、设置与底栏任务抽屉。旧入口可用 `NodeHarbor.exe --legacy-ui` 打开。规划标签为 `v2.0.0-alpha.1`，此次工作限于本地构建与验收。

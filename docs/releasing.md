@@ -12,10 +12,10 @@
 
 ## Windows EXE
 
-在 64 位 Windows 上安装 `.[windows]` 后运行 `python scripts/windows/build_exe.py`。脚本执行隐私检查，并从审计后的源码副本构建桌面与 Console 程序。完整 ZIP 保存在 `.release/windows-<version>-<id>/`，包含 EXE、配套运行库、文档和第三方许可。检测核心需单独安装。
+使用 64 位 Windows 和 Python 3.11 或更新版本，安装 `.[windows]` 后运行 `python -B scripts/windows/build_exe.py`。脚本执行隐私检查，并从审计后的源码副本构建桌面与 Console 程序。完整 ZIP 保存在 `.release/windows-<version>-<id>/`，包含 EXE、配套运行库、文档和第三方许可。检测核心需单独安装。
 
 默认会同步根目录的两个 EXE 和 `_internal/`。更新前退出正在运行的 NodeHarbor。脚本先暂存新版和旧版文件，替换出错时回滚。若系统同时阻止回滚，恢复文件会留在 `.release/root-deployment/`，错误会显示该路径。传 `--no-root-deploy` 可仅打包。每次构建只清理当次临时文件，保留旧发行包和已审计的源码快照。
 
-运行 `python scripts/windows/check_exe.py <NodeHarbor 目录>` 检查实际冻结程序。该检查清除子进程环境中的 Python 路径，验证默认数据目录、初始化、状态命令、所有 GUI 页面、后台 JSON 管道和取消，使用临时数据与本机 HTTP 服务。
+运行 `python -B scripts/windows/check_exe.py <NodeHarbor 目录>` 检查实际冻结程序。验证项目根目录同步结果时使用 `python -B scripts/windows/check_exe.py . --workspace-root`。两种检查均用独立临时配置与本机 HTTP 服务验证初始化、数据目录、状态命令、GUI、后台 JSON 管道和取消。
 
 发布前再次检查 EXE 内部解压后的字节码、运行库和文档，以及源码与 Python 包。为匹配修改后的冻结运行逻辑，应发布对应的新源码版本与标签，并更新 ZIP、wheel、源码包的 SHA-256 校验文件。不要用新程序替换旧标签下的对应源码。

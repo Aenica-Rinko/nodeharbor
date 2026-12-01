@@ -37,14 +37,33 @@ def filename(client, subscription=False):
     return 'free.mihomo.yaml' if client == 'Mihomo' else 'free.yaml'
 
 
+def report_section(value, key):
+    section = value.get(key) if isinstance(value, dict) else None
+    return section if isinstance(section, dict) else {}
+
+
+def export_count(value, key):
+    count = value.get(key)
+    return count if type(count) is int and count >= 0 else 0
+
+
 def prepared(paths, client):
     folder = paths.current()
-    report = read_json(folder / 'report.json', {})
+    report_file = folder / 'report.json'
+    if report_file.is_symlink() or report_file.resolve().parent != folder.resolve():
+        raise AppError('导出记录不能指向其他位置。')
+    report = read_json(report_file, {})
     file = folder / filename(client)
+    if not isinstance(report, dict):
+        raise AppError('导出记录格式无效，请重新生成客户端文件。')
     if not file.is_file(): raise AppError('这是旧版本导出，请点击“生成 / 更新导出文件”生成新的客户端格式。')
-    count = report.get('v2rayn', {}).get('free', {}).get('exported', 0) if client == 'v2rayN' else report.get('counts', {}).get('free', 0)
+    if file.is_symlink() or file.resolve().parent != folder.resolve():
+        raise AppError('导出文件不能指向其他位置。')
+    free = export_count(report_section(report, 'counts'), 'free')
+    links = report_section(report_section(report, 'v2rayn'), 'free')
+    count = export_count(links, 'exported') if client == 'v2rayN' else free
     if not count:
-        if report.get('counts', {}).get('free', 0) and client == 'v2rayN':
+        if free and client == 'v2rayN':
             raise AppError('这些节点暂不能转换为 v2rayN 链接。请查看跳过原因，或选择 Mihomo / Clash-Verge-Rev。')
         raise AppError('尚无免费节点，请先从已启用的公开源获取节点。')
     return file, report, count

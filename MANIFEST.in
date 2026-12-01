@@ -2,6 +2,7 @@ include LICENSE README.md THIRD_PARTY_NOTICES.md pyproject.toml
 include CONTRIBUTING.md SECURITY.md NodeHarbor.py NodeHarbor.pyw Start.cmd
 include .gitignore .gitattributes
 recursive-include src/nodeharbor *.py
+recursive-include src/nodeharbor/web *.html *.css *.js *.svg
 recursive-include tests *.py
 recursive-include scripts *.py *.sh *.ps1 *.cmd
 recursive-include docs *.md *.png
